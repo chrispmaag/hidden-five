@@ -85,6 +85,51 @@ test.describe('vs computer', () => {
     await expect(page.getByTestId('opp-name-1')).toContainText('AI');
   });
 
+  test('turn emphasis, newest pool tile and last remaining option are shown', async ({ page }) => {
+    await page.goto('/?seed=7&debug=1');
+    await setName(page, 'Tester');
+    await page.getByTestId('play-ai-easy').click();
+    await expect(table(page)).toHaveAttribute('data-my-turn', 'true', { timeout: 20_000 });
+    await expect(page.getByTestId('your-turn-banner')).toBeVisible();
+    await expect(page).toHaveTitle(/Your turn/);
+
+    // Reveal: exactly one pool tile is marked newest, and it is the revealed tile.
+    await page.locator('[data-testid^="reveal-color-"]:enabled').first().click();
+    const newest = page.locator('[data-testid^="pool-tile-"][data-new="true"]');
+    await expect(newest).toHaveCount(1);
+    const revealed = await page.evaluate(() => {
+      const log = (window as unknown as { __hf: { view: () => { log: { type: string; tile?: number }[] } } }).__hf.view().log;
+      return log.filter((e) => e.type === 'reveal').at(-1)!.tile!;
+    });
+    await expect(newest).toHaveAttribute('data-testid', `pool-tile-${revealed}`);
+
+    // Use a different tile for the clue, so the newest tile stays in the pool.
+    await page.locator(`[data-testid^="pool-tile-"]:not([data-new="true"])`).first().click();
+    await page.getByTestId('sort-btn').click();
+    await expect(page.getByTestId('your-turn-banner')).toHaveCount(0);
+    await expect(page).not.toHaveTitle(/Your turn/);
+
+    // Cross out every open cell but one in my first slot's color row: that cell becomes the last option.
+    const colorRow = await page.evaluate(() => {
+      const v = (window as unknown as { __hf: { view: () => { myStandColors: number[] } } }).__hf.view();
+      return v.myStandColors[0];
+    });
+    const row = Array.from({ length: 12 }, (_, k) => colorRow + 1 + 5 * k);
+    const open: number[] = [];
+    for (const n of row) {
+      const cls = (await page.getByTestId(`board-cell-${n}`).getAttribute('class')) ?? '';
+      if (!/crossed-/.test(cls)) open.push(n);
+    }
+    expect(open.length).toBeGreaterThan(1);
+    for (const n of open.slice(0, -1)) await page.getByTestId(`board-cell-${n}`).click();
+    const last = open.at(-1)!;
+    await expect(page.getByTestId(`board-cell-${last}`)).toHaveAttribute('data-last-option', 'true');
+    await expect(page.locator('[data-last-option="true"]')).toHaveCount(1);
+    // Un-crossing one cell removes the highlight again.
+    await page.getByTestId(`board-cell-${open[0]}`).click();
+    await expect(page.locator('[data-last-option="true"]')).toHaveCount(0);
+  });
+
   test('full game: play turns, then a correct guess wins', async ({ page }) => {
     await page.goto('/?seed=7&debug=1');
     await setName(page, 'Tester');

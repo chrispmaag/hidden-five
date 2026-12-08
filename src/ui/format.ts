@@ -17,6 +17,21 @@ export function canGuess(view: PlayerView): boolean {
   return !view.myGuessed && !view.myEliminated && view.phase !== 'over';
 }
 
+/**
+ * The tile most recently added to the pool: the tile of the latest 'reveal'
+ * log entry, if it is still in the pool. Null before any reveal or once used.
+ */
+export function newestPoolTile(view: PlayerView): number | null {
+  for (let i = view.log.length - 1; i >= 0; i--) {
+    const e = view.log[i];
+    if (e.type === 'reveal') return view.pool.includes(e.tile) ? e.tile : null;
+  }
+  return null;
+}
+
+export const DOC_TITLE = 'Hidden Five';
+export const DOC_TITLE_MY_TURN = '\u25cf Your turn \u2014 Hidden Five';
+
 /** Display name for any seat in the view. */
 export function playerName(view: PlayerView, id: PlayerId | number): string {
   if (id === view.me) return view.myName || `Player ${id + 1}`;

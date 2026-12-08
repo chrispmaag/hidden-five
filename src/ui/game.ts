@@ -1,6 +1,6 @@
 import type { GameSession, Intent, PlayerId, PlayerView, TableSeat } from '../engine/types';
 import { captureFocus, clear, h, restoreFocus } from './dom';
-import { canGuess } from './format';
+import { DOC_TITLE, DOC_TITLE_MY_TURN, canGuess, isMyTurn, newestPoolTile } from './format';
 import { createUiState, parseGuess, resetForNewGame, type TableHandlers, type UiState } from './state';
 import { renderTable } from './table';
 
@@ -56,6 +56,9 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
     }
     renderTable(root, latest, ui, handlers);
     restoreFocus(root, focus);
+    // One-shot animations only apply to the render right after the change.
+    ui.animate = { newTile: false, turnStart: false };
+    setTitle(isMyTurn(latest));
   };
 
   const showToast = (message: string) => {
@@ -149,6 +152,10 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
     if (prev && ((prev.phase === 'over' && view.phase !== 'over') || view.log.length < prev.log.length)) {
       resetForNewGame(ui);
     }
+    ui.animate = {
+      newTile: newestPoolTile(view) !== null && newestPoolTile(view) !== (prev ? newestPoolTile(prev) : null),
+      turnStart: isMyTurn(view) && !(prev && isMyTurn(prev)),
+    };
     latest = view;
     refreshHost();
     const canClue = view.phase === 'clue' && view.current === view.me;
@@ -173,10 +180,16 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
     ui,
     dispose() {
       disposed = true;
+      setTitle(false);
       clearTimeout(toastTimer);
       unsubView();
       unsubStatus();
       unsubSeats();
     },
   };
+}
+
+function setTitle(myTurn: boolean): void {
+  const title = myTurn ? DOC_TITLE_MY_TURN : DOC_TITLE;
+  if (document.title !== title) document.title = title;
 }

@@ -6,6 +6,7 @@ import {
   STATUS,
   canGuess,
   hostName,
+  newestPoolTile,
   instructionText,
   isMyTurn,
   logSentence,
@@ -15,7 +16,7 @@ import {
   turnText,
 } from './format';
 import type { TableHandlers, UiState } from './state';
-import { colorName, glyph, tileBack, tileFace } from './tile';
+import { colorName, glyph, tileBack, tileFace, tileLabel } from './tile';
 
 export type { TableHandlers, UiState } from './state';
 
@@ -27,7 +28,7 @@ export function renderTable(root: HTMLElement, view: PlayerView, ui: UiState, ha
   clear(root);
   const myTurn = isMyTurn(view);
   const table = h('div', {
-    class: `table${myTurn ? ' is-my-turn' : ''}`,
+    class: `table${myTurn ? ` is-my-turn turn-${view.phase}` : ''}${myTurn && ui.animate.turnStart ? ' turn-start' : ''}`,
     testid: 'table',
     'data-phase': view.phase,
     'data-my-turn': myTurn ? 'true' : 'false',
@@ -77,7 +78,7 @@ export function renderTable(root: HTMLElement, view: PlayerView, ui: UiState, ha
       ),
       renderNotes(view, ui, handlers),
       renderBoard(view, ui, handlers),
-      h('p', { class: 'legend muted' }, h('span', { class: 'key key-auto', 'aria-hidden': 'true' }), ' seen on the table ', h('span', { class: 'key key-manual', 'aria-hidden': 'true' }), ' crossed by you'),
+      h('p', { class: 'legend muted' }, h('span', { class: 'key key-auto', 'aria-hidden': 'true' }), ' seen on the table ', h('span', { class: 'key key-manual', 'aria-hidden': 'true' }), ' crossed by you ', h('span', { class: 'key key-last', 'aria-hidden': 'true' }), ' only option left'),
     ),
     renderLog(view),
   );
@@ -91,12 +92,26 @@ export function renderTable(root: HTMLElement, view: PlayerView, ui: UiState, ha
 
 function renderStatus(view: PlayerView): HTMLElement {
   const myTurn = isMyTurn(view);
+  const meta = h('span', { class: 'status-meta muted', text: `Turn ${view.turn} \u00b7 Supply ${view.supplyCount}` });
+  if (myTurn) {
+    return h(
+      'div',
+      { class: `status status-mine${view.phase === 'mustGuess' ? ' status-must' : ''}`, testid: 'status', role: 'status', 'aria-live': 'polite' },
+      h(
+        'div',
+        { class: 'status-main' },
+        h('span', { class: 'status-turn your-turn', testid: 'your-turn-banner', text: 'Your turn' }),
+        h('span', { class: 'status-text', text: instructionText(view) }),
+      ),
+      meta,
+    );
+  }
   return h(
     'div',
-    { class: `status${myTurn ? ' status-mine' : ''}`, testid: 'status', role: 'status', 'aria-live': 'polite' },
+    { class: 'status', testid: 'status', role: 'status', 'aria-live': 'polite' },
     turnText(view) ? h('span', { class: 'status-turn', text: turnText(view) }) : null,
     h('span', { class: 'status-text', text: instructionText(view) }),
-    h('span', { class: 'status-meta muted', text: `Turn ${view.turn} · Supply ${view.supplyCount}` }),
+    meta,
   );
 }
 
@@ -229,7 +244,7 @@ function renderPool(view: PlayerView, ui: UiState, handlers: TableHandlers): HTM
   const canReveal = myTurn && live && view.phase === 'reveal';
   const canClue = myTurn && live && view.phase === 'clue';
 
-  const reveal = h('div', { class: 'reveal-row', role: 'group', 'aria-label': 'Reveal a tile from the supply' });
+  const reveal = h('div', { class: `reveal-row${canReveal ? ' is-active' : ''}`, role: 'group', 'aria-label': 'Reveal a tile from the supply' });
   for (const c of COLORS) {
     const count = view.supplyCountByColor[c] ?? 0;
     reveal.appendChild(
@@ -249,11 +264,24 @@ function renderPool(view: PlayerView, ui: UiState, handlers: TableHandlers): HTM
     );
   }
 
-  const pool = h('div', { class: 'pool-tiles', role: 'group', 'aria-label': 'Face-up pool' });
+  const newest = newestPoolTile(view);
+  const pool = h('div', { class: `pool-tiles${canClue ? ' is-active' : ''}`, role: 'group', 'aria-label': 'Face-up pool' });
   if (view.pool.length === 0) pool.appendChild(h('p', { class: 'muted empty', text: 'No face-up tiles yet.' }));
   for (const n of view.pool) {
     const selected = ui.selected === n;
-    const btn = tileFace(n, { size: 'md', button: true, testid: `pool-tile-${n}`, className: selected ? 'is-selected' : '' });
+    const isNew = n === newest;
+    const cls = [selected ? 'is-selected' : '', isNew ? 'is-new' : '', isNew && ui.animate.newTile ? 'pop-in' : ''].filter(Boolean).join(' ');
+    const btn = tileFace(n, {
+      size: 'md',
+      button: true,
+      testid: `pool-tile-${n}`,
+      className: cls,
+      label: isNew ? `${tileLabel(n)}, newest` : undefined,
+    });
+    if (isNew) {
+      btn.setAttribute('data-new', 'true');
+      btn.appendChild(h('span', { class: 'new-badge', 'aria-hidden': 'true', text: 'New' }));
+    }
     btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
     if (!canClue) btn.setAttribute('disabled', '');
     btn.addEventListener('click', () => handlers.selectPoolTile(n));
@@ -284,7 +312,7 @@ function renderPool(view: PlayerView, ui: UiState, handlers: TableHandlers): HTM
 
   return h(
     'section',
-    { class: 'panel area-pool', 'aria-labelledby': 'pool-title' },
+    { class: `panel area-pool${myTurn ? ' is-my-turn' : ''}`, 'aria-labelledby': 'pool-title' },
     h('div', { class: 'panel-head' }, h('h2', { id: 'pool-title', text: 'Pool' }), h('span', { class: 'muted', text: `${view.supplyCount} face-down in supply` })),
     reveal,
     pool,
@@ -316,7 +344,7 @@ function renderMine(view: PlayerView, ui: UiState, handlers: TableHandlers): HTM
   else if (view.myGuessed) badges.push(h('span', { class: 'badge', text: 'Guessed' }));
   return h(
     'section',
-    { class: `panel area-mine${isMyTurn(view) ? ' is-current' : ''}`, 'aria-labelledby': 'mine-title' },
+    { class: `panel area-mine${isMyTurn(view) ? ' is-current is-my-turn' : ''}`, 'aria-labelledby': 'mine-title' },
     h(
       'div',
       { class: 'panel-head' },

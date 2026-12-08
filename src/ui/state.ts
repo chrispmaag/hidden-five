@@ -17,6 +17,11 @@ export interface UiState {
   seats: TableSeat[];
   /** True if this browser can start games (vs-AI human or online host). */
   isHost: boolean;
+  /**
+   * One-shot animation flags, set by the controller only for the render that
+   * follows the change (so full re-renders don't replay them).
+   */
+  animate: { newTile: boolean; turnStart: boolean };
 }
 
 export function createUiState(): UiState {
@@ -31,6 +36,7 @@ export function createUiState(): UiState {
     connection: 'connected',
     seats: [],
     isHost: false,
+    animate: { newTile: false, turnStart: false },
   };
 }
 

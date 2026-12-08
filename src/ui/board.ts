@@ -50,20 +50,25 @@ export function renderBoard(view: PlayerView, ui: UiState, handlers: TableHandle
     row.appendChild(
       h('div', { class: `board-head c${c}`, title: colorName(c) }, glyph(c)),
     );
-    for (const n of numbersOfColor(c)) {
+    const nums = numbersOfColor(c);
+    const remaining = nums.filter((n) => !auto.has(n) && !ui.manual.has(n));
+    const last = remaining.length === 1 ? remaining[0] : null;
+    for (const n of nums) {
       const isAuto = auto.has(n);
       const isManual = !isAuto && ui.manual.has(n);
-      const state = isAuto ? 'seen on the table' : isManual ? 'crossed out' : 'possible';
+      const isLast = n === last;
+      const state = isAuto ? 'seen on the table' : isManual ? 'crossed out' : isLast ? 'possible, only remaining option' : 'possible';
       const cell = h(
         'button',
         {
           type: 'button',
-          class: `board-cell bc${colorOf(n)}${isAuto ? ' crossed-auto' : ''}${isManual ? ' crossed-manual' : ''}`,
+          class: `board-cell bc${colorOf(n)}${isAuto ? ' crossed-auto' : ''}${isManual ? ' crossed-manual' : ''}${isLast ? ' last-option' : ''}`,
           testid: `board-cell-${n}`,
+          'data-last-option': isLast ? 'true' : undefined,
           'aria-label': `${n} (${dotsOf(n)} dot${dotsOf(n) === 1 ? '' : 's'}): ${state}`,
           'aria-pressed': isAuto || isManual ? 'true' : 'false',
           'aria-disabled': isAuto ? 'true' : undefined,
-          title: isAuto ? 'Visible on the table' : 'Click to cross out',
+          title: isAuto ? 'Visible on the table' : isLast ? 'Only remaining option in this row' : 'Click to cross out',
           onclick: () => {
             if (!isAuto) handlers.toggleCross(n);
           },
