@@ -11,9 +11,7 @@ describe('tile helpers', () => {
     expect(colorOf(5)).toBe(4);
     expect(colorOf(60)).toBe(4);
     for (let n = 1; n <= 60; n++) {
-      const c = (n - 1) % 5;
-      const k = Math.floor((n - 1) / 5);
-      expect(dotsOf(n)).toBe(((2 * k + c) % 3) + 1);
+      expect(dotsOf(n)).toBe((Math.floor((n - 1) / 5) % 3) + 1);
     }
     expect(numbersOfColor(2)).toEqual([3, 8, 13, 18, 23, 28, 33, 38, 43, 48, 53, 58]);
   });
@@ -23,7 +21,7 @@ describe('tile helpers', () => {
     expect(face.textContent).toContain('33');
     expect(face.querySelectorAll('.pip').length).toBe(dotsOf(33));
     expect(face.querySelector('.glyph')!.textContent).toBe('●');
-    expect(face.getAttribute('aria-label')).toBe('33, blue, 3 dots');
+    expect(face.getAttribute('aria-label')).toBe('33, blue, 1 dot');
     const back = tileBack(3);
     expect(back.textContent).toBe('■?');
     expect(back.hasAttribute('data-n')).toBe(false);

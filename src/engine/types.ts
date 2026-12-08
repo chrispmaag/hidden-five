@@ -21,7 +21,7 @@ export type Dots = 1 | 2 | 3;
 export interface Tile {
   n: number;
   color: Color;
-  /** ((2k + c) % 3) + 1 where k = floor((n - 1) / 5), c = color. */
+  /** (k % 3) + 1 where k = floor((n - 1) / 5), i.e. ((n - 1) // 5) % 3 + 1. */
   dots: Dots;
 }
 

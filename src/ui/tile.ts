@@ -14,9 +14,8 @@ export function colorOf(n: number): Color {
 }
 
 export function dotsOf(n: number): Dots {
-  const c = colorOf(n);
   const k = Math.floor((n - 1) / 5);
-  return (((2 * k + c) % 3) + 1) as Dots;
+  return ((k % 3) + 1) as Dots;
 }
 
 export function colorName(c: Color | number): string {

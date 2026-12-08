@@ -28,9 +28,8 @@ export function colorOf(n: number): Color {
 }
 
 export function dotsOf(n: number): number {
-  const c = (n - 1) % 5;
   const k = Math.floor((n - 1) / 5);
-  return ((2 * k + c) % 3) + 1;
+  return (k % 3) + 1;
 }
 
 export function notchOf(stand: number[], tile: number): number {

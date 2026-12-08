@@ -75,7 +75,9 @@ describe('solver', () => {
     const r2 = applyAction(s0, { type: 'compare', player: 0, tile: 52, slot: 0 });
     if (!r2.ok) throw new Error(r2.error);
     const v2 = projectView(r2.state, 0);
-    for (const c of candidateStands(v2)) expect(dotsOf(c[0])).toBe(dotsOf(52));
+    // Stand slot 0 is 1 (1 dot) and 52 has 2 dots, so the answer is "different".
+    expect(r2.state.players[0].clues[0]).toMatchObject({ kind: 'compare', same: false });
+    for (const c of candidateStands(v2)) expect(dotsOf(c[0])).not.toBe(dotsOf(52));
     expect(candidateStands(v2)).toEqual(bruteForce(v2));
   });
 

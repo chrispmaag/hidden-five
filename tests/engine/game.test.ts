@@ -152,12 +152,12 @@ describe('clues', () => {
       expect(s.log.at(-1)).toEqual({ type: 'compare', turn: 1, player: 0, tile: 51, slot, same });
       expect(s.current).toBe(1);
     }
-    // Exercise both outcomes: every tile of STAND_A has 1 dot; dots(52)=1, dots(51)=3.
-    expect(STAND_A.map(dotsOf)).toEqual([1, 1, 1, 1, 1]);
-    expect([dotsOf(51), dotsOf(52)]).toEqual([3, 1]);
-    const same = ok(applyAction(inClue(), { type: 'compare', player: 0, tile: 52, slot: 0 }));
+    // Exercise both outcomes: STAND_A dots are [1, 2, 3, 1, 2]; dots(51) = dots(52) = 2.
+    expect(STAND_A.map(dotsOf)).toEqual([1, 2, 3, 1, 2]);
+    expect([dotsOf(51), dotsOf(52)]).toEqual([2, 2]);
+    const same = ok(applyAction(inClue(), { type: 'compare', player: 0, tile: 52, slot: 1 }));
     expect(same.players[0].clues[0]).toMatchObject({ same: true });
-    const diff = ok(applyAction(inClue(), { type: 'compare', player: 0, tile: 51, slot: 1 }));
+    const diff = ok(applyAction(inClue(), { type: 'compare', player: 0, tile: 51, slot: 0 }));
     expect(diff.players[0].clues[0]).toMatchObject({ same: false });
   });
 

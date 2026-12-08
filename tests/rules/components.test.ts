@@ -24,7 +24,7 @@ describe('Components', () => {
     expect(perColor).toEqual([12, 12, 12, 12, 12]);
   });
 
-  it('R-03 dots follow ((2k + c) % 3) + 1 with k = floor((n-1)/5)', () => {
+  it('R-03 dots follow (k % 3) + 1 with k = floor((n-1)/5)', () => {
     for (const n of ALL_NUMBERS) expect(tileInfo(n).dots).toBe(dotsOf(n));
   });
 

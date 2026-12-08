@@ -1,7 +1,7 @@
 /**
  * Tile helpers. A tile is fully determined by its number n (1..60):
  *   color = (n - 1) % 5
- *   dots  = ((2k + color) % 3) + 1, with k = floor((n - 1) / 5)
+ *   dots  = (k % 3) + 1, with k = floor((n - 1) / 5)
  * Every color therefore has 12 tiles (4 of each dot count), and each dot
  * count appears on 20 tiles overall.
  */
@@ -18,7 +18,7 @@ export function colorOf(n: number): Color {
 
 export function dotsOf(n: number): Dots {
   const k = Math.floor((n - 1) / 5);
-  return (((2 * k + colorOf(n)) % 3) + 1) as Dots;
+  return ((k % 3) + 1) as Dots;
 }
 
 export function tileInfo(n: number): Tile {

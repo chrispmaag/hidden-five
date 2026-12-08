@@ -13,7 +13,7 @@ export default defineConfig({
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
-    command: 'npx vite --port 5199 --strictPort',
+    command: 'npx vite --port 5199 --strictPort --bypass-lock',
     url: 'http://localhost:5199',
     reuseExistingServer: true,
   },

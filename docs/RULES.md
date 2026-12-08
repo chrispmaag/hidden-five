@@ -14,11 +14,11 @@ Sections marked **Engine** are aimed at implementers. Everything else is written
 
 **R-02 Colors.** Each tile has one of five colors, indexed 0 to 4 (green, purple, blue, red, yellow). A tile's color is `(n − 1) mod 5`, so 1 is green, 2 is purple, …, 5 is yellow, 6 is green again, and so on. Each color has 12 tiles.
 
-**R-03 Dots.** Each tile shows 1, 2 or 3 dots. For tile `n`, with color `c` and `k = floor((n − 1) / 5)`:
+**R-03 Dots.** Each tile shows 1, 2 or 3 dots. For tile `n`, with `k = floor((n − 1) / 5)`:
 
-  `dots = ((2k + c) mod 3) + 1`
+  `dots = (k mod 3) + 1`   (equivalently `((n − 1) // 5) % 3 + 1`)
 
-This is our own dot table. It gives exactly 20 tiles each with 1, 2 and 3 dots, and within every color there are 4 tiles of each dot count. The engine exposes this as `tileInfo(n)` and `ALL_TILES`.
+This is our own dot table. Tiles 1–5 have 1 dot, 6–10 have 2, 11–15 have 3, 16–20 have 1 again, and so on. All five tiles in the same group of five share a dot count. It gives exactly 20 tiles each with 1, 2 and 3 dots, and within every color there are 4 tiles of each dot count. The engine exposes this as `tileInfo(n)` and `ALL_TILES`.
 
 **R-04 Stand and sorting zone.** Each player has a stand with 5 slots, numbered 0 to 4. Slot 0 always holds the smallest of that player's numbers and slot 4 the largest. In front of the stand is a sorting zone with 6 *notches*, numbered 0 to 5. Notch 0 is below slot 0, notch `i` sits between slots `i − 1` and `i`, and notch 5 is above slot 4.
 

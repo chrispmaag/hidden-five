@@ -13,14 +13,15 @@ describe('tiles', () => {
     for (const t of ALL_TILES) {
       const k = Math.floor((t.n - 1) / 5);
       expect(t.color).toBe((t.n - 1) % 5);
-      expect(t.dots).toBe(((2 * k + t.color) % 3) + 1);
+      expect(t.dots).toBe((k % 3) + 1);
       expect(colorOf(t.n)).toBe(t.color);
       expect(dotsOf(t.n)).toBe(t.dots);
     }
     expect(tileInfo(1)).toEqual({ n: 1, color: 0, dots: 1 });
-    expect(tileInfo(2)).toEqual({ n: 2, color: 1, dots: 2 });
-    expect(tileInfo(6)).toEqual({ n: 6, color: 0, dots: 3 });
-    expect(tileInfo(60)).toEqual({ n: 60, color: 4, dots: (((2 * 11 + 4) % 3) + 1) });
+    expect(tileInfo(2)).toEqual({ n: 2, color: 1, dots: 1 });
+    expect(tileInfo(6)).toEqual({ n: 6, color: 0, dots: 2 });
+    expect(tileInfo(11)).toEqual({ n: 11, color: 0, dots: 3 });
+    expect(tileInfo(60)).toEqual({ n: 60, color: 4, dots: 3 });
   });
 
   it('has 20 tiles of each dot count', () => {
