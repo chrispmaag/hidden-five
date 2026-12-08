@@ -78,7 +78,14 @@ export function renderTable(root: HTMLElement, view: PlayerView, ui: UiState, ha
       ),
       renderNotes(view, ui, handlers),
       renderBoard(view, ui, handlers),
-      h('p', { class: 'legend muted' }, h('span', { class: 'key key-auto', 'aria-hidden': 'true' }), ' seen on the table ', h('span', { class: 'key key-manual', 'aria-hidden': 'true' }), ' crossed by you ', h('span', { class: 'key key-last', 'aria-hidden': 'true' }), ' only option left'),
+      h(
+        'p',
+        { class: 'legend muted' },
+        h('span', { class: 'legend-item' }, h('span', { class: 'key key-open', 'aria-hidden': 'true' }), 'still possible'),
+        h('span', { class: 'legend-item' }, h('span', { class: 'key key-last', 'aria-hidden': 'true' }), 'only option left'),
+        h('span', { class: 'legend-item' }, h('span', { class: 'key key-auto', 'aria-hidden': 'true' }), 'seen on the table'),
+        h('span', { class: 'legend-item' }, h('span', { class: 'key key-manual', 'aria-hidden': 'true' }), 'crossed by you'),
+      ),
     ),
     renderLog(view),
   );

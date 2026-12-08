@@ -8,6 +8,8 @@ export interface UiState {
   manual: Set<number>;
   /** Working guess, one note box per slot (raw input text). */
   notes: string[];
+  /** True where notes[i] was filled in automatically (row's only remaining option). */
+  noteAuto: boolean[];
   guessOpen: boolean;
   guessDraft: string[];
   guessError: string | null;
@@ -29,6 +31,7 @@ export function createUiState(): UiState {
     selected: null,
     manual: new Set(),
     notes: Array(STAND_SIZE).fill(''),
+    noteAuto: Array(STAND_SIZE).fill(false),
     guessOpen: false,
     guessDraft: Array(STAND_SIZE).fill(''),
     guessError: null,
@@ -46,6 +49,7 @@ export function resetForNewGame(ui: UiState): void {
   ui.selected = fresh.selected;
   ui.manual = fresh.manual;
   ui.notes = fresh.notes;
+  ui.noteAuto = fresh.noteAuto;
   ui.guessOpen = false;
   ui.guessDraft = fresh.guessDraft;
   ui.guessError = null;
@@ -57,7 +61,7 @@ export interface TableHandlers {
   /** Submit an intent for my seat. */
   act(intent: Intent): void;
   toggleCross(n: number): void;
-  /** Store a note box value (no re-render needed). */
+  /** Store a typed note box value; it is the player's own from now on (no re-render needed). */
   setNote(index: number, value: string): void;
   openGuess(): void;
   closeGuess(): void;

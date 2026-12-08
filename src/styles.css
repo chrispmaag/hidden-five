@@ -738,31 +738,57 @@ input.note.nc4 { border-color: var(--c4); }
   line-height: 1.1;
   min-height: 34px;
 }
-.bc0 { background: color-mix(in srgb, var(--c0) 16%, #fff); }
-.bc1 { background: color-mix(in srgb, var(--c1) 15%, #fff); }
-.bc2 { background: color-mix(in srgb, var(--c2) 15%, #fff); }
-.bc3 { background: color-mix(in srgb, var(--c3) 15%, #fff); }
-.bc4 { background: color-mix(in srgb, var(--c4) 22%, #fff); }
+/* Row colors for borders/fills (yellow uses a deeper shade for borders). */
+.bc0 { --row: var(--c0); --row-line: var(--c0); --row-ink: var(--c0-ink); }
+.bc1 { --row: var(--c1); --row-line: var(--c1); --row-ink: var(--c1-ink); }
+.bc2 { --row: var(--c2); --row-line: var(--c2); --row-ink: var(--c2-ink); }
+.bc3 { --row: var(--c3); --row-line: var(--c3); --row-ink: var(--c3-ink); }
+.bc4 { --row: var(--c4); --row-line: #c4920f; --row-ink: var(--c4-ink); }
 .cell-dots {
   font-size: 0.6rem;
   letter-spacing: 1px;
-  opacity: 0.7;
+  line-height: 1;
 }
-.board-cell:hover:not(.crossed-auto) {
-  border-color: var(--ink);
+
+/* Open (still possible): light row tint, solid row-colored border, bold dark number. */
+.board-cell.is-open {
+  background: color-mix(in srgb, var(--row) 13%, #fff);
+  border: 2px solid var(--row-line);
+  color: var(--ink);
+  font-weight: 800;
 }
-/* Auto: seen on the table. Grey, hatched, struck through. */
+.board-cell.is-open .cell-dots {
+  color: var(--ink);
+  opacity: 1;
+}
+.board-cell.is-open:hover {
+  background: color-mix(in srgb, var(--row) 24%, #fff);
+}
+
+/* Crossed cells recede: flat grey, no row tint, faded number. */
+.board-cell.crossed-auto,
+.board-cell.crossed-manual {
+  border: 1px solid transparent;
+  color: #b1b3b8;
+  font-weight: 500;
+}
+.board-cell.crossed-auto .cell-dots,
+.board-cell.crossed-manual .cell-dots {
+  opacity: 0.35;
+}
+/* Auto: seen on the table. Faint hatch + strike-through. */
 .board-cell.crossed-auto {
-  background: repeating-linear-gradient(135deg, #e6e3dc 0 3px, #f1efea 3px 6px);
-  color: #9a9da4;
+  background: repeating-linear-gradient(135deg, #ebe9e4 0 3px, #f4f3ef 3px 6px);
   cursor: default;
 }
 .board-cell.crossed-auto .cell-num {
   text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  text-decoration-color: #8f9298;
 }
-/* Manual: crossed by me. Bold X over the cell. */
+/* Manual: crossed by me. Flat grey with a ✕ over it. */
 .board-cell.crossed-manual {
-  color: rgba(35, 38, 45, 0.45);
+  background: #efeee9;
 }
 .board-cell.crossed-manual::after {
   content: '\2715';
@@ -770,9 +796,12 @@ input.note.nc4 { border-color: var(--c4); }
   inset: 0;
   display: grid;
   place-items: center;
-  font-size: 1.25rem;
-  font-weight: 800;
-  color: var(--ink);
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #7f838b;
+}
+.board-cell.crossed-manual:hover {
+  border-color: #c9c6be;
 }
 .legend {
   font-size: 0.78rem;
@@ -789,17 +818,22 @@ input.note.nc4 { border-color: var(--c4); }
   border-radius: 4px;
   vertical-align: middle;
 }
-.key-auto {
-  background: repeating-linear-gradient(135deg, #d9d5cc 0 3px, #f1efea 3px 6px);
-}
-.key-manual {
+.key-open {
   background: #fff;
-  border: 1px solid var(--line);
-  position: relative;
+  border: 2px solid var(--ink);
 }
 .key-last {
-  background: #fff;
-  box-shadow: inset 0 0 0 2px var(--ink);
+  background: var(--ink);
+  box-shadow: inset 0 0 0 2px #fff;
+  border: 1px solid var(--ink);
+}
+.key-auto {
+  background: repeating-linear-gradient(135deg, #dcd9d2 0 3px, #f4f3ef 3px 6px);
+  border: 1px solid #e1ded7;
+}
+.key-manual {
+  background: #efeee9;
+  position: relative;
 }
 .key-manual::after {
   content: '\2715';
@@ -808,7 +842,14 @@ input.note.nc4 { border-color: var(--c4); }
   font-size: 10px;
   display: grid;
   place-items: center;
-  font-weight: 800;
+  font-weight: 700;
+  color: #7f838b;
+}
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 8px;
 }
 
 .btn-guess.pulse {
@@ -1192,14 +1233,48 @@ input.note.nc4 { border-color: var(--c4); }
 
 /* ------------------------------------------------- last remaining option */
 
+/* The single open cell of a row: solid row color, the most prominent state. */
 .board-cell.last-option {
+  background: var(--row);
+  color: var(--row-ink);
+  border: 2px solid var(--row-line);
+  box-shadow: inset 0 0 0 2px #fff;
   font-weight: 850;
 }
-.bc0.last-option { background: color-mix(in srgb, var(--c0) 34%, #fff); box-shadow: inset 0 0 0 2px var(--c0); }
-.bc1.last-option { background: color-mix(in srgb, var(--c1) 32%, #fff); box-shadow: inset 0 0 0 2px var(--c1); }
-.bc2.last-option { background: color-mix(in srgb, var(--c2) 32%, #fff); box-shadow: inset 0 0 0 2px var(--c2); }
-.bc3.last-option { background: color-mix(in srgb, var(--c3) 32%, #fff); box-shadow: inset 0 0 0 2px var(--c3); }
-.bc4.last-option { background: color-mix(in srgb, var(--c4) 45%, #fff); box-shadow: inset 0 0 0 2px #b8870f; }
+.board-cell.last-option .cell-dots {
+  color: var(--row-ink);
+}
+.board-cell.last-option:hover {
+  background: var(--row);
+}
+
+/* Auto-filled note boxes */
+.note-wrap {
+  position: relative;
+  flex: 1 1 0;
+  display: flex;
+  min-width: 0;
+}
+input.note.is-auto {
+  font-style: italic;
+  background: #f3f2ff;
+  color: #3b39b0;
+}
+.note-auto {
+  position: absolute;
+  top: -7px;
+  right: 3px;
+  font-size: 9px;
+  line-height: 1;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: var(--turn);
+  color: #fff;
+  border-radius: 4px;
+  padding: 2px 3px;
+  pointer-events: none;
+}
 
 @media (prefers-reduced-motion: reduce) {
   *,

@@ -3,6 +3,7 @@ import { captureFocus, clear, h, restoreFocus } from './dom';
 import { DOC_TITLE, DOC_TITLE_MY_TURN, canGuess, isMyTurn, newestPoolTile } from './format';
 import { createUiState, parseGuess, resetForNewGame, type TableHandlers, type UiState } from './state';
 import { renderTable } from './table';
+import { syncAutoNotes } from './board';
 
 export interface GameCallbacks {
   backToLobby(): void;
@@ -54,6 +55,7 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
       );
       return;
     }
+    syncAutoNotes(latest, ui);
     renderTable(root, latest, ui, handlers);
     restoreFocus(root, focus);
     // One-shot animations only apply to the render right after the change.
@@ -97,6 +99,7 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
     },
     setNote(i, value) {
       ui.notes[i] = value;
+      ui.noteAuto[i] = false;
     },
     openGuess() {
       if (!latest || !canGuess(latest)) return;

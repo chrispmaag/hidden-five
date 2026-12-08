@@ -125,9 +125,20 @@ test.describe('vs computer', () => {
     const last = open.at(-1)!;
     await expect(page.getByTestId(`board-cell-${last}`)).toHaveAttribute('data-last-option', 'true');
     await expect(page.locator('[data-last-option="true"]')).toHaveCount(1);
-    // Un-crossing one cell removes the highlight again.
+    // The only remaining option is auto-filled into the note for that color's slot (slot 0).
+    await expect(page.getByTestId('note-0')).toHaveValue(String(last));
+    await expect(page.getByTestId('note-0')).toHaveAttribute('data-auto', 'true');
+    // Un-crossing one cell removes the highlight and the auto-filled note again.
     await page.getByTestId(`board-cell-${open[0]}`).click();
     await expect(page.locator('[data-last-option="true"]')).toHaveCount(0);
+    await expect(page.getByTestId('note-0')).toHaveValue('');
+
+    // A number the player typed is never overwritten by auto-fill.
+    await page.getByTestId('note-0').fill(String(open[0]));
+    await page.getByTestId(`board-cell-${open[0]}`).click();
+    await expect(page.getByTestId(`board-cell-${last}`)).toHaveAttribute('data-last-option', 'true');
+    await expect(page.getByTestId('note-0')).toHaveValue(String(open[0]));
+    await expect(page.getByTestId('note-0')).not.toHaveAttribute('data-auto', 'true');
   });
 
   test('full game: play turns, then a correct guess wins', async ({ page }) => {
