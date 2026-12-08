@@ -1,0 +1,306 @@
+import { COLORS, NOTCH_COUNT, STAND_SIZE, type Clue, type CompareClue, type PlayerView } from '../engine/types';
+import { renderBoard, renderNotes } from './board';
+import { renderGuessDialog, renderToast } from './dialogs';
+import { clear, h } from './dom';
+import {
+  canGuess,
+  instructionText,
+  isMyTurn,
+  logSentence,
+  opponentName,
+  outcomeDetail,
+  outcomeText,
+  turnText,
+} from './format';
+import type { TableHandlers, UiState } from './state';
+import { colorName, glyph, tileBack, tileFace } from './tile';
+
+export type { TableHandlers, UiState } from './state';
+
+/**
+ * Full re-render of the table for one PlayerView. Pure DOM building: all
+ * player-supplied text goes through textContent.
+ */
+export function renderTable(root: HTMLElement, view: PlayerView, ui: UiState, handlers: TableHandlers): void {
+  clear(root);
+  const myTurn = isMyTurn(view);
+  const table = h('div', {
+    class: `table${myTurn ? ' is-my-turn' : ''}`,
+    testid: 'table',
+    'data-phase': view.phase,
+    'data-my-turn': myTurn ? 'true' : 'false',
+  });
+
+  const main = h(
+    'section',
+    { class: 'col-main', 'aria-label': 'Table' },
+    renderStatus(view),
+    view.phase === 'over' ? renderGameOver(view, handlers) : null,
+    ui.connection === 'disconnected' && view.phase !== 'over' ? renderDisconnected(handlers) : null,
+    renderOpponent(view),
+    renderPool(view, ui, handlers),
+    renderMine(view, ui, handlers),
+  );
+
+  const side = h(
+    'aside',
+    { class: 'col-side', 'aria-label': 'Deduction' },
+    h(
+      'section',
+      { class: 'panel deduce', 'aria-labelledby': 'deduce-title' },
+      h(
+        'div',
+        { class: 'panel-head' },
+        h('h2', { id: 'deduce-title', text: 'My five' }),
+        canGuess(view)
+          ? h('button', {
+              type: 'button',
+              class: `btn btn-primary btn-guess${view.phase === 'mustGuess' && myTurn ? ' pulse' : ''}`,
+              testid: 'guess-open',
+              onclick: () => handlers.openGuess(),
+              text: 'I know my five!',
+            })
+          : null,
+      ),
+      renderNotes(view, ui, handlers),
+      renderBoard(view, ui, handlers),
+      h('p', { class: 'legend muted' }, h('span', { class: 'key key-auto', 'aria-hidden': 'true' }), ' seen on the table ', h('span', { class: 'key key-manual', 'aria-hidden': 'true' }), ' crossed by you'),
+    ),
+    renderLog(view),
+  );
+
+  table.append(main, side);
+  root.appendChild(table);
+
+  if (ui.guessOpen && canGuess(view)) root.appendChild(renderGuessDialog(view, ui, handlers));
+  if (ui.toast) root.appendChild(renderToast(ui.toast, handlers));
+}
+
+function renderStatus(view: PlayerView): HTMLElement {
+  const myTurn = isMyTurn(view);
+  return h(
+    'div',
+    { class: `status${myTurn ? ' status-mine' : ''}`, testid: 'status', role: 'status', 'aria-live': 'polite' },
+    h('span', { class: 'status-turn', text: turnText(view) }),
+    h('span', { class: 'status-text', text: instructionText(view) }),
+    h('span', { class: 'status-meta muted', text: `Turn ${view.turn} · Supply ${view.supplyCount}` }),
+  );
+}
+
+function renderGameOver(view: PlayerView, handlers: TableHandlers): HTMLElement {
+  const win = view.winner === view.me;
+  const stands = view.finalStands;
+  const opp = view.opponents[0];
+  const standRow = (label: string, nums: number[] | undefined, testid: string) =>
+    h(
+      'div',
+      { class: 'final-stand' },
+      h('h3', { text: label }),
+      h('div', { class: 'tile-row', testid }, (nums ?? []).map((n) => tileFace(n, { size: 'md' }))),
+    );
+  return h(
+    'section',
+    { class: `panel game-over${win ? ' is-win' : ' is-loss'}`, testid: 'game-over', 'aria-labelledby': 'over-title' },
+    h('h2', { id: 'over-title', class: 'over-title', text: outcomeText(view) }),
+    h('p', { class: 'muted', text: outcomeDetail(view) }),
+    stands
+      ? h(
+          'div',
+          { class: 'final-stands' },
+          standRow('Your five', stands[view.me], 'final-mine'),
+          opp ? standRow(`${opp.name || 'Opponent'}’s five`, stands[opp.id], 'final-opp') : null,
+        )
+      : null,
+    h(
+      'div',
+      { class: 'actions' },
+      h('button', { type: 'button', class: 'btn btn-primary', testid: 'play-again', onclick: () => handlers.playAgain(), text: 'Play again' }),
+      h('button', { type: 'button', class: 'btn', testid: 'back-to-lobby', onclick: () => handlers.backToLobby(), text: 'Back to lobby' }),
+    ),
+  );
+}
+
+function renderDisconnected(handlers: TableHandlers): HTMLElement {
+  return h(
+    'section',
+    { class: 'panel banner-error', role: 'alert', testid: 'disconnected' },
+    h('h2', { text: 'Connection lost' }),
+    h('p', { text: 'Your opponent left or the network dropped. This game cannot continue.' }),
+    h('button', { type: 'button', class: 'btn', testid: 'back-to-lobby', onclick: () => handlers.backToLobby(), text: 'Back to lobby' }),
+  );
+}
+
+/**
+ * A stand with its 6 sort notches: sort clue tiles sit under the notch they
+ * fell into, compare clue tiles under the slot they were compared with.
+ */
+function renderStand(slots: HTMLElement[], clues: Clue[], testid: string, ariaLabel: string): HTMLElement {
+  const stand = h('div', { class: 'stand', testid, role: 'group', 'aria-label': ariaLabel });
+  for (let col = 0; col < NOTCH_COUNT + STAND_SIZE; col++) {
+    if (col % 2 === 0) {
+      const notch = col / 2;
+      const sorts = clues.filter((c) => c.kind === 'sort' && c.notch === notch);
+      stand.append(
+        h('div', { class: 'notch', 'aria-hidden': 'true' }),
+        h('div', { class: 'slot-label' }),
+        h(
+          'div',
+          {
+            class: 'clue-stack notch-stack',
+            role: 'list',
+            'aria-label': `Notch ${notch}: ${sorts.length} sorted tile${sorts.length === 1 ? '' : 's'}`,
+          },
+          sorts.map((c) => h('div', { role: 'listitem', class: 'clue' }, tileFace(c.tile, { size: 'sm', label: `${c.tile} sorted into notch ${notch}`, testid: `clue-${c.tile}` }))),
+        ),
+      );
+    } else {
+      const slot = (col - 1) / 2;
+      const compares = clues.filter((c): c is CompareClue => c.kind === 'compare' && c.slot === slot);
+      stand.append(
+        h('div', { class: 'slot' }, slots[slot]),
+        h('div', { class: 'slot-label', 'aria-hidden': 'true', text: slot + 1 }),
+        h(
+          'div',
+          { class: 'clue-stack', role: 'list', 'aria-label': `Compared with slot ${slot + 1}` },
+          compares.map((c) => renderCompareClue(c)),
+        ),
+      );
+    }
+  }
+  return stand;
+}
+
+function renderCompareClue(c: CompareClue): HTMLElement {
+  return h(
+    'div',
+    { role: 'listitem', class: `clue compare ${c.same ? 'is-same' : 'is-diff'}` },
+    tileFace(c.tile, {
+      size: 'sm',
+      testid: `clue-${c.tile}`,
+      label: `${c.tile} compared with slot ${c.slot + 1}: ${c.same ? 'same dots' : 'different dots'}`,
+    }),
+    h('span', { class: 'mark', 'aria-hidden': 'true', text: c.same ? '✓' : '✗' }),
+  );
+}
+
+function renderOpponent(view: PlayerView): HTMLElement {
+  const opp = view.opponents[0];
+  const name = opponentName(view);
+  const badges: (HTMLElement | null)[] = [];
+  if (opp && view.phase !== 'over' && view.current === opp.id) badges.push(h('span', { class: 'badge badge-turn', text: 'Their turn' }));
+  if (opp?.guessed) badges.push(h('span', { class: `badge${opp.eliminated ? ' badge-bad' : ''}`, text: opp.eliminated ? 'Guessed wrong: out' : 'Guessed' }));
+  const tiles = (opp?.stand ?? []).map((n) => tileFace(n, { size: 'lg', testid: `opp-tile-${n}` }));
+  return h(
+    'section',
+    { class: 'panel area-opp', 'aria-labelledby': 'opp-title' },
+    h('div', { class: 'panel-head' }, h('h2', { id: 'opp-title', class: 'player-name', text: name }), ...badges),
+    renderStand(tiles, opp?.clues ?? [], 'opp-stand', `${name}'s stand`),
+  );
+}
+
+function renderPool(view: PlayerView, ui: UiState, handlers: TableHandlers): HTMLElement {
+  const myTurn = isMyTurn(view);
+  const live = ui.connection !== 'disconnected';
+  const canReveal = myTurn && live && view.phase === 'reveal';
+  const canClue = myTurn && live && view.phase === 'clue';
+
+  const reveal = h('div', { class: 'reveal-row', role: 'group', 'aria-label': 'Reveal a tile from the supply' });
+  for (const c of COLORS) {
+    const count = view.supplyCountByColor[c] ?? 0;
+    reveal.appendChild(
+      h(
+        'button',
+        {
+          type: 'button',
+          class: `reveal-btn c${c}`,
+          testid: `reveal-color-${c}`,
+          disabled: !canReveal || count === 0,
+          'aria-label': `Reveal a ${colorName(c)} tile (${count} left)`,
+          onclick: () => handlers.act({ type: 'reveal', color: c }),
+        },
+        glyph(c),
+        h('span', { class: 'reveal-count', text: count }),
+      ),
+    );
+  }
+
+  const pool = h('div', { class: 'pool-tiles', role: 'group', 'aria-label': 'Face-up pool' });
+  if (view.pool.length === 0) pool.appendChild(h('p', { class: 'muted empty', text: 'No face-up tiles yet.' }));
+  for (const n of view.pool) {
+    const selected = ui.selected === n;
+    const btn = tileFace(n, { size: 'md', button: true, testid: `pool-tile-${n}`, className: selected ? 'is-selected' : '' });
+    btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
+    if (!canClue) btn.setAttribute('disabled', '');
+    btn.addEventListener('click', () => handlers.selectPoolTile(n));
+    pool.appendChild(btn);
+  }
+
+  const hint =
+    ui.selected !== null && canClue
+      ? `Tile ${ui.selected} selected: Sort it, or click one of your slots to compare dots.`
+      : canClue
+        ? 'Select a pool tile to ask about.'
+        : '';
+  const actions = h(
+    'div',
+    { class: 'pool-actions' },
+    h('span', { class: 'hint muted', 'aria-live': 'polite', text: hint }),
+    h('button', {
+      type: 'button',
+      class: 'btn btn-primary',
+      testid: 'sort-btn',
+      disabled: !(canClue && ui.selected !== null),
+      onclick: () => {
+        if (ui.selected !== null) handlers.act({ type: 'sort', tile: ui.selected });
+      },
+      text: 'Sort',
+    }),
+  );
+
+  return h(
+    'section',
+    { class: 'panel area-pool', 'aria-labelledby': 'pool-title' },
+    h('div', { class: 'panel-head' }, h('h2', { id: 'pool-title', text: 'Pool' }), h('span', { class: 'muted', text: `${view.supplyCount} face-down in supply` })),
+    reveal,
+    pool,
+    actions,
+  );
+}
+
+function renderMine(view: PlayerView, ui: UiState, handlers: TableHandlers): HTMLElement {
+  const comparing = isMyTurn(view) && view.phase === 'clue' && ui.selected !== null && ui.connection !== 'disconnected';
+  const slots = view.myStandColors.map((c, i) => {
+    const btn = tileBack(c, {
+      size: 'lg',
+      button: true,
+      testid: `my-slot-${i}`,
+      className: comparing ? 'is-target' : '',
+      label: comparing
+        ? `Compare tile ${ui.selected} with your slot ${i + 1} (${colorName(c)})`
+        : `Your slot ${i + 1}: ${colorName(c)}, hidden`,
+    });
+    if (!comparing) btn.setAttribute('disabled', '');
+    btn.addEventListener('click', () => {
+      if (ui.selected !== null) handlers.act({ type: 'compare', tile: ui.selected, slot: i });
+    });
+    return btn;
+  });
+  const badges: HTMLElement[] = [];
+  if (view.myGuessed) badges.push(h('span', { class: `badge${view.myEliminated ? ' badge-bad' : ''}`, text: view.myEliminated ? 'Guessed wrong: out' : 'Guessed' }));
+  return h(
+    'section',
+    { class: 'panel area-mine', 'aria-labelledby': 'mine-title' },
+    h('div', { class: 'panel-head' }, h('h2', { id: 'mine-title', class: 'player-name' }, 'You ', h('span', { class: 'muted', text: `(${view.myName || 'Player'})` })), ...badges),
+    renderStand(slots, view.myClues, 'my-stand', 'Your stand'),
+  );
+}
+
+function renderLog(view: PlayerView): HTMLElement {
+  const list = h('ol', { class: 'log', testid: 'log', 'aria-label': 'Game log, newest first' });
+  for (let i = view.log.length - 1; i >= 0; i--) {
+    const e = view.log[i];
+    list.appendChild(h('li', { class: `log-${e.type}${'player' in e && e.player === view.me ? ' log-me' : ''}`, text: logSentence(e, view) }));
+  }
+  if (view.log.length === 0) list.appendChild(h('li', { class: 'muted', text: 'No moves yet.' }));
+  return h('section', { class: 'panel', 'aria-labelledby': 'log-title' }, h('h2', { id: 'log-title', text: 'Log' }), list);
+}

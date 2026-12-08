@@ -1,0 +1,25 @@
+# Hidden Five
+
+Hidden Five is a 2-player deduction game you play in the browser. You hold five hidden numbered tiles, one of each color, sorted in ascending order. You can see your opponent's tiles but never your own. On each turn you reveal a tile, then ask a **Sort** or **Compare** clue. You get one chance to name all five of your numbers, and the first player to get them right wins.
+
+You can play against the computer (Easy or Hard), or online with a friend: create a table and share the link. The full rules are in [docs/RULES.md](docs/RULES.md).
+
+## Development
+```bash
+npm install
+npm run dev        # http://localhost:5173
+npm test           # unit, rules and UI tests (Vitest)
+npm run e2e        # end-to-end games in Chromium (Playwright)
+npm run build      # static site in dist/
+```
+`HF_NETWORK=1 npm run e2e` also runs the online test against the public PeerJS server.
+
+## Deploying to GitHub Pages
+1. Create an empty GitHub repository and push this repo's `main` branch to it.
+2. In the repository, open **Settings → Pages**, set **Source** to **GitHub Actions**.
+3. Each push to `main` runs the tests, builds the site and deploys it. The workflow is `.github/workflows/pages.yml`.
+
+Online play is peer-to-peer through PeerJS: the host's browser runs the game, and the guest connects to it directly. No server of your own is needed.
+
+## Project layout
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

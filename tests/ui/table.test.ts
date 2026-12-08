@@ -1,0 +1,255 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it } from 'vitest';
+import { visibleNumbers } from '../../src/ui/board';
+import { STATUS } from '../../src/ui/format';
+import { createUiState } from '../../src/ui/state';
+import { renderTable } from '../../src/ui/table';
+import { MY_SECRET, OPP_STAND, VISIBLE, makeHandlers, makeView, q } from './fixtures';
+
+let root: HTMLElement;
+beforeEach(() => {
+  document.body.innerHTML = '';
+  root = document.createElement('div');
+  document.body.appendChild(root);
+});
+
+const revealDisabled = () => [0, 1, 2, 3, 4].map((c) => (q(root, `reveal-color-${c}`) as HTMLButtonElement).disabled);
+
+describe('renderTable phases', () => {
+  it('reveal phase on my turn', () => {
+    renderTable(root, makeView({ phase: 'reveal' }), createUiState(), makeHandlers());
+    const table = q(root, 'table')!;
+    expect(table.getAttribute('data-phase')).toBe('reveal');
+    expect(table.getAttribute('data-my-turn')).toBe('true');
+    expect(q(root, 'status')!.textContent).toContain(STATUS.reveal);
+    expect(q(root, 'status')!.textContent).toContain('Your turn');
+    // yellow (4) supply is empty
+    expect(revealDisabled()).toEqual([false, false, false, false, true]);
+    expect((q(root, 'pool-tile-12') as HTMLButtonElement).disabled).toBe(true);
+    expect((q(root, 'sort-btn') as HTMLButtonElement).disabled).toBe(true);
+    expect(q(root, 'guess-open')).not.toBeNull();
+  });
+
+  it('reveal buttons show remaining counts', () => {
+    renderTable(root, makeView(), createUiState(), makeHandlers());
+    expect(q(root, 'reveal-color-0')!.textContent).toContain('8');
+    expect(q(root, 'reveal-color-0')!.getAttribute('aria-label')).toBe('Reveal a green tile (8 left)');
+  });
+
+  it('clicking a reveal button emits a reveal intent', () => {
+    const handlers = makeHandlers();
+    renderTable(root, makeView(), createUiState(), handlers);
+    q(root, 'reveal-color-2')!.click();
+    expect(handlers.act).toHaveBeenCalledWith({ type: 'reveal', color: 2 });
+  });
+
+  it('clue phase: reveal disabled, pool selectable', () => {
+    const handlers = makeHandlers();
+    renderTable(root, makeView({ phase: 'clue' }), createUiState(), handlers);
+    expect(q(root, 'status')!.textContent).toContain(STATUS.clue);
+    expect(revealDisabled()).toEqual([true, true, true, true, true]);
+    const tile = q(root, 'pool-tile-27') as HTMLButtonElement;
+    expect(tile.disabled).toBe(false);
+    tile.click();
+    expect(handlers.selectPoolTile).toHaveBeenCalledWith(27);
+    // no selection yet: sort and slots are inactive
+    expect((q(root, 'sort-btn') as HTMLButtonElement).disabled).toBe(true);
+    expect((q(root, 'my-slot-0') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('clue phase with a selected tile: Sort and slot compare emit intents', () => {
+    const handlers = makeHandlers();
+    const ui = createUiState();
+    ui.selected = 27;
+    renderTable(root, makeView({ phase: 'clue' }), ui, handlers);
+    expect(q(root, 'pool-tile-27')!.getAttribute('aria-pressed')).toBe('true');
+    q(root, 'sort-btn')!.click();
+    expect(handlers.act).toHaveBeenLastCalledWith({ type: 'sort', tile: 27 });
+    q(root, 'my-slot-3')!.click();
+    expect(handlers.act).toHaveBeenLastCalledWith({ type: 'compare', tile: 27, slot: 3 });
+  });
+
+  it('mustGuess phase', () => {
+    renderTable(root, makeView({ phase: 'mustGuess', pool: [], supplyCount: 0, supplyCountByColor: [0, 0, 0, 0, 0] }), createUiState(), makeHandlers());
+    expect(q(root, 'table')!.getAttribute('data-phase')).toBe('mustGuess');
+    expect(q(root, 'status')!.textContent).toContain(STATUS.mustGuess);
+    expect(revealDisabled().every(Boolean)).toBe(true);
+    expect(q(root, 'guess-open')!.className).toContain('pulse');
+  });
+
+  it("opponent's turn: everything disabled except the guess button", () => {
+    renderTable(root, makeView({ current: 1, phase: 'clue' }), createUiState(), makeHandlers());
+    expect(q(root, 'table')!.getAttribute('data-my-turn')).toBe('false');
+    expect(q(root, 'status')!.textContent).toContain(STATUS.opponent);
+    expect(q(root, 'status')!.textContent).toContain('Bob');
+    expect(revealDisabled().every(Boolean)).toBe(true);
+    expect((q(root, 'pool-tile-12') as HTMLButtonElement).disabled).toBe(true);
+    expect((q(root, 'sort-btn') as HTMLButtonElement).disabled).toBe(true);
+    expect(q(root, 'guess-open')).not.toBeNull();
+  });
+
+  it('opponent reveal phase also disables reveal buttons', () => {
+    renderTable(root, makeView({ current: 1, phase: 'reveal' }), createUiState(), makeHandlers());
+    expect(revealDisabled().every(Boolean)).toBe(true);
+  });
+
+  it('over: shows winner, final stands and end buttons', () => {
+    const handlers = makeHandlers();
+    renderTable(
+      root,
+      makeView({ phase: 'over', winner: 0, myGuessed: true, finalStands: [MY_SECRET, OPP_STAND] }),
+      createUiState(),
+      handlers,
+    );
+    const over = q(root, 'game-over')!;
+    expect(over.textContent).toContain('You win!');
+    expect(q(root, 'table')!.getAttribute('data-my-turn')).toBe('false');
+    expect(q(root, 'final-mine')!.textContent).toContain('46');
+    expect(q(root, 'final-opp')!.textContent).toContain('31');
+    expect(q(root, 'guess-open')).toBeNull();
+    q(root, 'play-again')!.click();
+    q(root, 'back-to-lobby')!.click();
+    expect(handlers.playAgain).toHaveBeenCalledOnce();
+    expect(handlers.backToLobby).toHaveBeenCalledOnce();
+  });
+
+  it('over: loss and no-winner both say "You lose"', () => {
+    renderTable(root, makeView({ phase: 'over', winner: 1, finalStands: [MY_SECRET, OPP_STAND] }), createUiState(), makeHandlers());
+    expect(q(root, 'game-over')!.textContent).toContain('You lose');
+    renderTable(root, makeView({ phase: 'over', winner: null, finalStands: [MY_SECRET, OPP_STAND] }), createUiState(), makeHandlers());
+    expect(q(root, 'game-over')!.textContent).toContain('You lose');
+  });
+
+  it('disconnected status shows a clear message', () => {
+    const ui = createUiState();
+    ui.connection = 'disconnected';
+    renderTable(root, makeView(), ui, makeHandlers());
+    expect(q(root, 'disconnected')!.textContent).toContain('Connection lost');
+    expect(revealDisabled().every(Boolean)).toBe(true);
+    expect(q(root, 'back-to-lobby')).not.toBeNull();
+  });
+});
+
+describe('hidden information', () => {
+  it('my own stand shows only "?"', () => {
+    renderTable(root, makeView(), createUiState(), makeHandlers());
+    for (let i = 0; i < 5; i++) {
+      const slot = q(root, `my-slot-${i}`)!;
+      expect(slot.textContent).toContain('?');
+      expect(slot.textContent).not.toMatch(/\d/);
+      expect(slot.hasAttribute('data-n')).toBe(false);
+    }
+  });
+
+  it('my own numbers never appear outside the reference board', () => {
+    renderTable(root, makeView({ phase: 'clue' }), createUiState(), makeHandlers());
+    const clone = root.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll('.board').forEach((b) => b.remove());
+    // Every tile number shown anywhere, plus every aria-label.
+    const tileNums = [...clone.querySelectorAll('.tile-num')].map((el) => el.textContent);
+    const labels = [...clone.querySelectorAll('[aria-label]')].map((el) => el.getAttribute('aria-label')!);
+    const logText = q(clone, 'log')!.textContent!;
+    for (const n of MY_SECRET) {
+      expect(tileNums).not.toContain(String(n));
+      expect(labels.filter((l) => new RegExp(`(^|\\D)${n}(\\D|$)`).test(l) && !/left\)$/.test(l))).toEqual([]);
+      expect(logText).not.toMatch(new RegExp(`\\b${n}\\b`));
+      expect(root.querySelector(`[data-n="${n}"]`)).toBeNull();
+    }
+  });
+
+  it("the opponent's numbers do appear", () => {
+    renderTable(root, makeView(), createUiState(), makeHandlers());
+    const stand = q(root, 'opp-stand')!;
+    for (const n of OPP_STAND) {
+      const tile = q(stand, `opp-tile-${n}`)!;
+      expect(tile).not.toBeNull();
+      expect(tile.textContent).toContain(String(n));
+    }
+  });
+});
+
+describe('clue layout', () => {
+  it('places sort clues under notches and compare clues under slots with markers', () => {
+    renderTable(root, makeView(), createUiState(), makeHandlers());
+    const opp = q(root, 'opp-stand')!;
+    const notch3 = opp.querySelector('[aria-label^="Notch 3"]')!;
+    expect(notch3.textContent).toContain('20');
+    const diff = q(opp, 'clue-44')!.closest('.clue')!;
+    expect(diff.classList.contains('is-diff')).toBe(true);
+    expect(diff.textContent).toContain('✗');
+
+    const mine = q(root, 'my-stand')!;
+    expect(mine.querySelector('[aria-label^="Notch 4"]')!.textContent).toContain('41');
+    const same = q(mine, 'clue-57')!.closest('.clue')!;
+    expect(same.classList.contains('is-same')).toBe(true);
+    expect(same.textContent).toContain('✓');
+    expect(same.parentElement!.getAttribute('aria-label')).toBe('Compared with slot 2');
+  });
+});
+
+describe('deduction board', () => {
+  it('auto-crosses exactly the visible numbers', () => {
+    const view = makeView();
+    renderTable(root, view, createUiState(), makeHandlers());
+    const auto = [...root.querySelectorAll('.crossed-auto')].map((el) => Number(el.getAttribute('data-testid')!.slice('board-cell-'.length)));
+    expect(auto.sort((a, b) => a - b)).toEqual([...VISIBLE].sort((a, b) => a - b));
+    expect([...visibleNumbers(view)].sort((a, b) => a - b)).toEqual([...VISIBLE].sort((a, b) => a - b));
+    expect(root.querySelectorAll('[data-testid^="board-cell-"]').length).toBe(60);
+  });
+
+  it('manual crosses render and clicks toggle', () => {
+    const handlers = makeHandlers();
+    const ui = createUiState();
+    ui.manual.add(7);
+    renderTable(root, makeView(), ui, handlers);
+    expect(q(root, 'board-cell-7')!.classList.contains('crossed-manual')).toBe(true);
+    expect(q(root, 'board-cell-8')!.classList.contains('crossed-manual')).toBe(false);
+    q(root, 'board-cell-8')!.click();
+    expect(handlers.toggleCross).toHaveBeenCalledWith(8);
+    // auto-crossed cells are not toggled
+    q(root, 'board-cell-3')!.click();
+    expect(handlers.toggleCross).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders 5 note inputs with stored values', () => {
+    const ui = createUiState();
+    ui.notes = ['7', '', '', '', '46'];
+    renderTable(root, makeView(), ui, makeHandlers());
+    expect((q(root, 'note-0') as HTMLInputElement).value).toBe('7');
+    expect((q(root, 'note-4') as HTMLInputElement).value).toBe('46');
+  });
+});
+
+describe('log and text safety', () => {
+  it('writes readable sentences, newest first', () => {
+    renderTable(root, makeView(), createUiState(), makeHandlers());
+    const items = [...q(root, 'log')!.querySelectorAll('li')].map((li) => li.textContent);
+    expect(items[0]).toBe('You compared 33 with slot 1: different dots');
+    expect(items).toContain('You revealed 12');
+    expect(items).toContain('Opponent sorted 20 into notch 3');
+  });
+
+  it('renders player names as text, not HTML', () => {
+    const evil = '<img src=x onerror="window.__pwned=1"><b>Bob</b>';
+    const view = makeView({ myName: '<script>x()</script>' });
+    view.opponents[0].name = evil;
+    renderTable(root, view, createUiState(), makeHandlers());
+    expect(root.querySelector('img')).toBeNull();
+    expect(root.querySelector('b')).toBeNull();
+    expect(root.querySelector('script')).toBeNull();
+    expect(root.textContent).toContain(evil);
+    expect(root.textContent).toContain('<script>x()</script>');
+  });
+});
+
+describe('guess dialog rendering', () => {
+  it('is rendered when open and hidden once I have guessed', () => {
+    const ui = createUiState();
+    ui.guessOpen = true;
+    renderTable(root, makeView(), ui, makeHandlers());
+    expect(q(root, 'guess-dialog')!.textContent).toContain('One chance only');
+    renderTable(root, makeView({ myGuessed: true, myEliminated: true }), ui, makeHandlers());
+    expect(q(root, 'guess-dialog')).toBeNull();
+    expect(q(root, 'guess-open')).toBeNull();
+  });
+});
