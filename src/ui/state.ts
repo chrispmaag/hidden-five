@@ -1,4 +1,4 @@
-import { STAND_SIZE, type Intent, type SessionStatus } from '../engine/types';
+import { STAND_SIZE, type Intent, type SessionStatus, type TableSeat } from '../engine/types';
 
 /** Local, per-game UI state. Never sent over the network. */
 export interface UiState {
@@ -13,6 +13,10 @@ export interface UiState {
   guessError: string | null;
   toast: string | null;
   connection: SessionStatus;
+  /** Latest seats from session.onSeats (names, host flag, connection). */
+  seats: TableSeat[];
+  /** True if this browser can start games (vs-AI human or online host). */
+  isHost: boolean;
 }
 
 export function createUiState(): UiState {
@@ -25,7 +29,20 @@ export function createUiState(): UiState {
     guessError: null,
     toast: null,
     connection: 'connected',
+    seats: [],
+    isHost: false,
   };
+}
+
+/** Clear per-game marks when a new game starts on the same session ("Play again"). */
+export function resetForNewGame(ui: UiState): void {
+  const fresh = createUiState();
+  ui.selected = fresh.selected;
+  ui.manual = fresh.manual;
+  ui.notes = fresh.notes;
+  ui.guessOpen = false;
+  ui.guessDraft = fresh.guessDraft;
+  ui.guessError = null;
 }
 
 export interface TableHandlers {

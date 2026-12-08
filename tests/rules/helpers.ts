@@ -41,13 +41,35 @@ export function notchOf(stand: number[], tile: number): number {
 // ---------------------------------------------------------------------------
 
 export const NAMES: [string, string] = ['Ann', 'Bob'];
+export const ALL_NAMES = ['Ann', 'Bob', 'Cy', 'Di'];
+/** Player counts the suite is generalized over (R-37). */
+export const PLAYER_COUNTS = [2, 3, 4] as const;
 
-export function newGame(seed = 1, startingPlayer: PlayerId = 0): GameState {
-  return createGame({ seed, names: NAMES, startingPlayer });
+export function namesFor(n: number): string[] {
+  return ALL_NAMES.slice(0, n);
 }
 
+export function newGame(seed = 1, startingPlayer: PlayerId = 0, players = 2): GameState {
+  return createGame({ seed, names: namesFor(players), startingPlayer });
+}
+
+/** 2-player only: the other seat. */
 export function other(p: PlayerId): PlayerId {
   return (p === 0 ? 1 : 0) as PlayerId;
+}
+
+/** R-38: next seat clockwise that is not eliminated. */
+export function nextSeat(state: GameState, from: PlayerId): PlayerId {
+  const n = state.players.length;
+  for (let i = 1; i <= n; i++) {
+    const s = (from + i) % n;
+    if (!state.players[s].eliminated) return s as PlayerId;
+  }
+  return from;
+}
+
+export function seats(n: number): PlayerId[] {
+  return Array.from({ length: n }, (_, i) => i as PlayerId);
 }
 
 /** Apply an action that must succeed; throws with the engine's error otherwise. */
@@ -97,44 +119,66 @@ export function clueTiles(state: GameState): number[] {
 /** R-08: every tile 1..60 is in exactly one place. */
 export function tilePartition(state: GameState): number[] {
   return [
-    ...state.players[0].stand,
-    ...state.players[1].stand,
+    ...state.players.flatMap((p) => p.stand),
     ...state.pool,
     ...state.supply,
     ...clueTiles(state),
   ].sort((a, b) => a - b);
 }
 
+/** A well-formed (strictly ascending) guess that differs from `p`'s real stand in exactly one slot. */
+export function wrongGuess(state: GameState, p: PlayerId): number[] {
+  const st = state.players[p].stand;
+  for (let i = 4; i >= 0; i--) {
+    const lo = i === 0 ? 0 : st[i - 1];
+    const hi = i === 4 ? 61 : st[i + 1];
+    for (let v = lo + 1; v < hi; v++) {
+      if (v !== st[i]) return st.map((x, j) => (j === i ? v : x));
+    }
+  }
+  throw new Error('unreachable: some slot always has room');
+}
+
 // ---------------------------------------------------------------------------
 // Hand-built fixtures
 // ---------------------------------------------------------------------------
 
-/** Two valid stands (one tile per color, ascending) used by many fixtures. */
+/** Valid stands (one tile per color, ascending), pairwise disjoint. */
 export const STAND_A = [8, 19, 27, 41, 55]; // colors 2,3,1,0,4
 export const STAND_B = [3, 14, 30, 36, 52]; // colors 2,3,4,0,1
+export const STAND_C = [1, 12, 23, 34, 45]; // colors 0,1,2,3,4
+export const STAND_D = [5, 17, 29, 46, 58]; // colors 4,1,3,0,2
+export const STANDS = [STAND_A, STAND_B, STAND_C, STAND_D];
+/** Tiles on none of the four fixture stands — safe for pools/supplies at any N. */
+export const FREE_TILES = ALL_NUMBERS.filter((n) => !STANDS.flat().includes(n));
 
 export interface Fixture {
-  stands?: [number[], number[]];
+  /** Number of players (default 2); stands default to the first N of STANDS. */
+  players?: number;
+  stands?: number[][];
   pool: number[];
   /** Default: every tile not on a stand or in the pool. */
   supply?: number[];
   current?: PlayerId;
   phase?: Phase;
   turn?: number;
+  /** Seats that have already guessed wrong. */
+  eliminated?: PlayerId[];
 }
 
 /**
  * Build an exact GameState by hand. Tiles not on stands/pool/supply are put in
- * player 0's clue area as correctly answered SORT clues, so the 60-tile
+ * seat 0's clue area as correctly answered SORT clues, so the 60-tile
  * partition (R-08) still holds.
  */
 export function buildState(f: Fixture): GameState {
-  const base = newGame(4242, 0);
-  const stands = f.stands ?? [STAND_A, STAND_B];
-  const used = new Set<number>([...stands[0], ...stands[1], ...f.pool]);
-  const supply = f.supply ?? ALL_NUMBERS.filter((n) => !used.has(n));
-  for (const n of supply) used.add(n);
-  const leftovers = ALL_NUMBERS.filter((n) => !used.has(n));
+  const n = f.players ?? f.stands?.length ?? 2;
+  const base = newGame(4242, 0, n);
+  const stands = f.stands ?? STANDS.slice(0, n);
+  const used = new Set<number>([...stands.flat(), ...f.pool]);
+  const supply = f.supply ?? ALL_NUMBERS.filter((t) => !used.has(t));
+  for (const t of supply) used.add(t);
+  const leftovers = ALL_NUMBERS.filter((t) => !used.has(t));
   const leftoverClues: Clue[] = leftovers.map((t) => ({
     kind: 'sort',
     tile: t,
@@ -142,14 +186,15 @@ export function buildState(f: Fixture): GameState {
   }));
   const phase: Phase =
     f.phase ?? (supply.length > 0 ? 'reveal' : f.pool.length > 0 ? 'clue' : 'mustGuess');
+  const out = new Set(f.eliminated ?? []);
   return {
     ...base,
     players: base.players.map((p, i) => ({
       ...p,
       stand: [...stands[i]],
       clues: i === 0 ? leftoverClues : [],
-      guessed: false,
-      eliminated: false,
+      guessed: out.has(p.id),
+      eliminated: out.has(p.id),
     })),
     supply: [...supply],
     pool: [...f.pool],

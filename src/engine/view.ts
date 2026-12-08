@@ -1,6 +1,6 @@
 /**
  * projectView: the slice of GameState one player is allowed to know.
- * A player sees the opponent's numbers, the pool, all clues, the log and
+ * A player sees every other player's numbers, the pool, all clues, the log and
  * per-color supply counts, but only the COLORS of their own stand.
  * Every array is copied so a view never aliases engine state.
  */
@@ -32,6 +32,7 @@ export function projectView(state: GameState, player: PlayerId): PlayerView {
     myClues: me.clues.map((c) => ({ ...c })),
     myGuessed: me.guessed,
     myEliminated: me.eliminated,
+    playerCount: state.players.length,
     opponents,
     pool: [...state.pool],
     supplyCountByColor,

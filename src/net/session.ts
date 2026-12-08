@@ -1,25 +1,17 @@
 /**
  * Session factory: the only networking API the UI needs.
  *
- *   startVsAI   – in-page host; human = player 0, AI = player 1
- *   hostOnline  – in-page host; this browser = player 0, remote guest = player 1
+ *   startVsAI   – in-page host; human = seat 0, AI = seat 1, game starts at once
+ *   hostOnline  – in-page host = seat 0; up to 3 guests join a waiting room,
+ *                 then the host calls session.start()
  *   joinOnline  – guest; talks to a remote host over PeerJS or BroadcastChannel
  *
- * Every GameSession.subscribe / onStatus call fires immediately with the
- * latest value (if any) and then on every change.
+ * Every GameSession.subscribe / onStatus / onSeats call fires immediately with
+ * the latest value (if any) and then on every change.
  */
-import type {
-  AILevel,
-  GameSession,
-  GameState,
-  Intent,
-  PlayerId,
-  PlayerView,
-  SessionStatus,
-  TransportKind,
-} from '../engine/types';
+import type { AILevel, GameSession, GameState, Intent, PlayerId, PlayerView, StartResult, TransportKind } from '../engine/types';
 import { makeRng } from '../engine/rng';
-import { GameHost, attachAISeat, serveRemoteSeat } from './host';
+import { TableHost } from './host';
 import { connectClient } from './client';
 import { networkError, type ActResult } from './protocol';
 import { withHeartbeat, type HeartbeatOptions, type Transport, type TransportListener } from './transport';
@@ -61,50 +53,48 @@ const HEARTBEAT: HeartbeatOptions = { intervalMs: 5000, timeoutMs: 150000 };
 // Host-side session (shared by vs-AI and online host)
 // ---------------------------------------------------------------------------
 
-class StatusBox {
-  private subs = new Set<(s: SessionStatus) => void>();
-  constructor(public value: SessionStatus) {}
-  set(s: SessionStatus): void {
-    if (s === this.value) return;
-    this.value = s;
-    for (const cb of [...this.subs]) cb(s);
-  }
-  subscribe(cb: (s: SessionStatus) => void): () => void {
-    this.subs.add(cb);
-    cb(this.value);
-    return () => this.subs.delete(cb);
-  }
-}
-
-function hostSession(host: GameHost, me: PlayerId, status: StatusBox, onDispose: () => void): GameSession {
+function hostSession(table: TableHost, onDispose: () => void): GameSession {
   let disposed = false;
   const unsubs = new Set<() => void>();
+  const track = (unsub: () => void): (() => void) => {
+    unsubs.add(unsub);
+    return () => {
+      unsubs.delete(unsub);
+      unsub();
+    };
+  };
   return {
-    me,
+    // The host is always seat 0 (compaction keeps join order and the host joined first).
+    get me(): PlayerId {
+      return 0;
+    },
     subscribe(cb: (v: PlayerView) => void) {
-      const unsub = host.subscribe(me, cb);
-      unsubs.add(unsub);
-      return () => {
-        unsubs.delete(unsub);
-        unsub();
-      };
+      return track(table.game.subscribe(0, cb));
     },
     onStatus(cb) {
-      return status.subscribe(cb);
+      return track(table.onStatus(cb));
+    },
+    onSeats(cb) {
+      return track(table.onSeats(cb));
     },
     act(intent: Intent): Promise<ActResult> {
       if (disposed) return Promise.resolve(networkError('This game has been closed.'));
-      return Promise.resolve(host.act(me, intent));
+      return Promise.resolve(table.game.act(0, intent));
+    },
+    start(): StartResult {
+      if (disposed) return { ok: false, error: 'This game has been closed.' };
+      return table.start();
     },
     dispose() {
       if (disposed) return;
       disposed = true;
-      for (const u of unsubs) u();
+      for (const u of [...unsubs]) u();
       unsubs.clear();
+      table.dispose();
       onDispose();
     },
     debugState(): GameState | null {
-      return host.debugState();
+      return table.game.debugState();
     },
   };
 }
@@ -121,16 +111,17 @@ export interface VsAIOptions {
   aiDelayMs?: number;
 }
 
+/** Human = seat 0, one AI = seat 1; the game starts immediately. start() = play again. */
 export function startVsAI(opts: VsAIOptions): GameSession {
   const seed = opts.seed ?? randomSeed();
-  const host = new GameHost();
+  const table = new TableHost({ hostName: opts.name?.trim() || 'You', seed });
   // The AI's own randomness is derived from the seed so ?seed=N games replay identically.
-  const detachAI = attachAISeat(host, 1, opts.level, {
-    delayMs: opts.aiDelayMs ?? 700,
+  table.addAI(opts.level === 'hard' ? 'Hard AI' : 'Easy AI', opts.level, {
     rand: makeRng(seed ^ 0x5eed5eed),
+    delayMs: opts.aiDelayMs ?? 700,
   });
-  host.start({ seed, names: [opts.name?.trim() || 'You', opts.level === 'hard' ? 'Hard AI' : 'Easy AI'] });
-  return hostSession(host, 0, new StatusBox('connected'), detachAI);
+  table.start();
+  return hostSession(table, () => {});
 }
 
 // ---------------------------------------------------------------------------
@@ -144,41 +135,16 @@ export interface HostWithListenerOptions {
 }
 
 /**
- * Runs an online host on any TransportListener. The first guest to say hello
- * takes seat 1 and starts the game; later guests are rejected while that
- * guest is connected. If the guest drops, a new connection (e.g. the same
- * player reloading) may reclaim seat 1 and continues the same game.
+ * Runs an online table on any TransportListener. Status is 'waiting' until the
+ * host calls start(); see TableHost for seat rules.
  */
 export function hostWithListener(listener: TransportListener, opts: HostWithListenerOptions): GameSession {
-  const host = new GameHost();
-  const status = new StatusBox('waiting');
-  const seed = opts.seed ?? randomSeed();
-  const hostName = opts.name.trim() || 'Host';
-  const links = new Set<Transport>();
-  let seatHolder: Transport | null = null;
-
+  const table = new TableHost({ hostName: opts.name, seed: opts.seed });
   const unsubConn = listener.onConnection((raw) => {
-    const t = opts.heartbeat ? withHeartbeat(raw, opts.heartbeat) : raw;
-    links.add(t);
-    serveRemoteSeat(host, t, 1, {
-      onHello(guestName) {
-        if (seatHolder && seatHolder !== t && !seatHolder.closed) return false;
-        seatHolder = t;
-        if (!host.started) host.start({ seed, names: [hostName, guestName.trim() || 'Guest'] });
-        status.set('connected');
-      },
-      onClose() {
-        links.delete(t);
-        if (seatHolder !== t) return;
-        seatHolder = null;
-        status.set(host.started ? 'disconnected' : 'waiting');
-      },
-    });
+    table.accept(opts.heartbeat ? withHeartbeat(raw, opts.heartbeat) : raw);
   });
-
-  return hostSession(host, 0, status, () => {
+  return hostSession(table, () => {
     unsubConn();
-    for (const t of [...links]) t.close();
     listener.close();
   });
 }
@@ -228,5 +194,6 @@ export function joinWithTransport(
   opts: { name: string; heartbeat?: HeartbeatOptions | null; joinTimeoutMs?: number },
 ): Promise<GameSession> {
   const t = opts.heartbeat ? withHeartbeat(raw, opts.heartbeat) : raw;
-  return connectClient(t, { name: opts.name.trim() || 'Guest', joinTimeoutMs: opts.joinTimeoutMs });
+  // Name cleanup, defaults and dedupe happen on the host.
+  return connectClient(t, { name: opts.name, joinTimeoutMs: opts.joinTimeoutMs });
 }

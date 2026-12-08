@@ -1,8 +1,8 @@
 # Hidden Five
 
-Hidden Five is a 2-player deduction game you play in the browser. You hold five hidden numbered tiles, one of each color, sorted in ascending order. You can see your opponent's tiles but never your own. On each turn you reveal a tile, then ask a **Sort** or **Compare** clue. You get one chance to name all five of your numbers, and the first player to get them right wins.
+Hidden Five is a deduction game for 2–4 players that you play in the browser. You hold five hidden numbered tiles, one of each color, sorted in ascending order. You can see everyone else's tiles but never your own. On each turn you reveal a tile, then ask a **Sort** or **Compare** clue. You get one chance to name all five of your numbers, and the first player to get them right wins.
 
-You can play against the computer (Easy or Hard), or online with a friend: create a table and share the link. The full rules are in [docs/RULES.md](docs/RULES.md).
+You can play solo against the computer (Easy or Hard), or online with up to 3 friends: enter your name, create a table, share the link, and start the game once everyone has joined. The full rules are in [docs/RULES.md](docs/RULES.md).
 
 ## Development
 ```bash

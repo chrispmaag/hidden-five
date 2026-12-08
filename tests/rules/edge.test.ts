@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { createGame, applyAction } from '../../src/engine/game';
 import type { Action, Color, GameState, PlayerId } from '../../src/engine/types';
 import {
-  NAMES,
+  PLAYER_COUNTS,
   STAND_A,
   STAND_B,
   act,
@@ -12,9 +12,12 @@ import {
   deepFreeze,
   expectError,
   mulberry32,
+  namesFor,
   newGame,
   playRandom,
   randomTurnAction,
+  seats,
+  wrongGuess,
 } from './helpers';
 
 describe('Edge cases: supply exhaustion', () => {
@@ -73,41 +76,97 @@ describe('Edge cases: supply exhaustion', () => {
     expect(over2.winner).toBe(1);
   });
 
-  for (const start of [0, 1] as PlayerId[]) {
-    it(`R-32 a full game (starter ${start}) has 45 reveal turns, 5 clue-only turns, then mustGuess on turn 51`, () => {
-      for (const seed of [1, 2, 3]) {
+  for (const n of PLAYER_COUNTS) {
+    const S = 60 - 5 * n - 5;
+    it(`R-32 [N=${n}] a full game has ${S} reveal turns, 5 clue-only turns, then mustGuess on turn ${S + 6}`, () => {
+      for (const start of seats(n)) {
+        const seed = 10 * n + start;
         const phaseAtTurnStart: Record<number, string> = {};
-        const s0 = createGame({ seed, names: NAMES, startingPlayer: start });
+        const s0 = createGame({ seed, names: namesFor(n), startingPlayer: start });
         phaseAtTurnStart[1] = s0.phase;
         const end = playRandom(s0, mulberry32(seed + 100), Infinity, (prev, _a, next) => {
           if (next.turn !== prev.turn) phaseAtTurnStart[next.turn] = next.phase;
         });
+        const seatOfTurn = (t: number) => (start + t - 1) % n;
         expect(end.phase).toBe('mustGuess');
-        expect(end.turn).toBe(51);
-        expect(end.current).toBe(start); // odd turns belong to the starter
+        expect(end.turn).toBe(S + 6);
+        expect(end.current).toBe(seatOfTurn(S + 6));
         expect(end.supply).toEqual([]);
         expect(end.pool).toEqual([]);
-        expect(end.players.map((p) => p.clues.length)).toEqual([25, 25]);
+        expect(end.players.map((p) => p.clues.length).reduce((x, y) => x + y)).toBe(S + 5);
+        for (const p of end.players) {
+          const turnsTaken = Array.from({ length: S + 5 }, (_, i) => i + 1).filter((t) => seatOfTurn(t) === p.id).length;
+          expect(p.clues).toHaveLength(turnsTaken);
+        }
         const count = (t: string) => end.log.filter((e) => e.type === t).length;
-        expect(count('reveal')).toBe(45);
-        expect(count('sort') + count('compare')).toBe(50);
+        expect(count('reveal')).toBe(S);
+        expect(count('sort') + count('compare')).toBe(S + 5);
         expect(count('guess')).toBe(0);
         const skips = end.log.filter((e) => e.type === 'skipReveal');
-        expect(skips.map((e) => e.turn)).toEqual([46, 47, 48, 49, 50]);
-        for (const e of skips) expect(e.player).toBe(e.turn % 2 === 1 ? start : 1 - start);
-        for (let t = 1; t <= 45; t++) expect(phaseAtTurnStart[t], `turn ${t}`).toBe('reveal');
-        for (let t = 46; t <= 50; t++) expect(phaseAtTurnStart[t], `turn ${t}`).toBe('clue');
-        expect(phaseAtTurnStart[51]).toBe('mustGuess');
+        expect(skips.map((e) => e.turn)).toEqual([S + 1, S + 2, S + 3, S + 4, S + 5]);
+        for (const e of skips) expect(e.player).toBe(seatOfTurn(e.turn));
+        for (let t = 1; t <= S; t++) expect(phaseAtTurnStart[t], `turn ${t}`).toBe('reveal');
+        for (let t = S + 1; t <= S + 5; t++) expect(phaseAtTurnStart[t], `turn ${t}`).toBe('clue');
+        expect(phaseAtTurnStart[S + 6]).toBe('mustGuess');
+      }
+    });
+  }
+
+  it('R-42 [N=3] the forced guess passes along on each wrong guess until one player is left', () => {
+    let s = buildState({ players: 3, pool: [], supply: [], phase: 'mustGuess', current: 1, turn: 46 });
+    s = act(s, { type: 'guess', player: 1, numbers: wrongGuess(s, 1) });
+    expect(s.phase).toBe('mustGuess');
+    expect(s.current).toBe(2);
+    expect(s.turn).toBe(47);
+    expect(s.winner).toBeNull();
+    expect(s.log.some((e) => e.type === 'skipReveal')).toBe(false);
+    expectError(s, { type: 'sort', player: 2, tile: 7 }, 'WRONG_PHASE');
+    s = act(s, { type: 'guess', player: 2, numbers: wrongGuess(s, 2) });
+    expect(s.phase).toBe('over');
+    expect(s.winner).toBe(0);
+  });
+
+  it('R-42 [N=4] the chain skips eliminated seats and stops at a correct guess', () => {
+    // Seat 1 is already out; seats 0, 2, 3 remain.
+    let s = buildState({ players: 4, pool: [], supply: [], phase: 'mustGuess', current: 0, turn: 41, eliminated: [1] });
+    s = act(s, { type: 'guess', player: 0, numbers: wrongGuess(s, 0) });
+    expect([s.phase, s.current, s.turn]).toEqual(['mustGuess', 2, 42]); // seat 1 skipped
+    s = act(s, { type: 'guess', player: 2, numbers: [...s.players[2].stand] });
+    expect(s.phase).toBe('over');
+    expect(s.winner).toBe(2);
+  });
+
+  for (const n of [3, 4]) {
+    it(`R-42 [N=${n}] a random full game ending in a chain of wrong forced guesses always ends with the last player winning`, () => {
+      for (let seed = 1; seed <= 3; seed++) {
+        let s = playRandom(newGame(seed, 0, n), mulberry32(seed));
+        expect(s.phase).toBe('mustGuess');
+        const order: PlayerId[] = [];
+        while (s.phase === 'mustGuess') {
+          order.push(s.current);
+          s = act(s, { type: 'guess', player: s.current, numbers: wrongGuess(s, s.current) });
+        }
+        expect(order).toHaveLength(n - 1);
+        expect(s.phase).toBe('over');
+        const survivors = s.players.filter((p) => !p.eliminated).map((p) => p.id);
+        expect(survivors).toEqual([s.winner]);
+        expect(s.log.at(-1)).toMatchObject({ type: 'end', winner: s.winner });
       }
     });
   }
 });
 
 describe('Edge cases: errors', () => {
+  it('R-33 [N=3] a seat number >= N is UNKNOWN_PLAYER', () => {
+    const s = newGame(3, 0, 3);
+    expectError(s, { type: 'guess', player: 3, numbers: [1, 2, 3, 4, 5] }, 'UNKNOWN_PLAYER');
+    expectError(s, { type: 'reveal', player: 3, color: 0 }, 'UNKNOWN_PLAYER');
+  });
+
   it('R-33 an action from an unknown player is UNKNOWN_PLAYER', () => {
     const reveal = newGame(3, 0);
     const clue = act(reveal, { type: 'reveal', player: 0, color: 0 });
-    for (const bad of [2, -1, 0.5]) {
+    for (const bad of [2, 3, 4, -1, 0.5]) {
       const player = bad as unknown as PlayerId;
       expectError(reveal, { type: 'reveal', player, color: 0 }, 'UNKNOWN_PLAYER');
       expectError(clue, { type: 'sort', player, tile: clue.pool[0] }, 'UNKNOWN_PLAYER');
@@ -174,14 +233,14 @@ describe('Edge cases: errors', () => {
 
 describe('Engine guarantees', () => {
   it('R-35 applyAction never mutates its input (deep-frozen states through a full game, incl. errors)', () => {
-    for (const seed of [1, 2]) {
+    for (const [seed, n] of [[1, 2], [2, 3], [3, 4]]) {
       const rand = mulberry32(seed);
-      let s = deepFreeze(newGame(seed, 0));
+      let s = deepFreeze(newGame(seed, 0, n));
       while (s.phase === 'reveal' || s.phase === 'clue') {
         const snapshot = JSON.stringify(s);
         // A few rejected actions first: must not touch the state either.
         for (const bad of [
-          { type: 'reveal', player: 1 - s.current, color: 0 },
+          { type: 'reveal', player: (s.current + 1) % n, color: 0 },
           { type: 'compare', player: s.current, tile: 999, slot: 0 },
           { type: 'guess', player: 0, numbers: [1] },
         ] as Action[]) {
@@ -194,8 +253,11 @@ describe('Engine guarantees', () => {
         expect(r.state).not.toBe(s);
         s = deepFreeze(r.state);
       }
-      // Ending guess on a frozen state.
+      // Wrong (eliminating) and ending guesses on frozen states.
       const snapshot = JSON.stringify(s);
+      const r1 = applyAction(s, { type: 'guess', player: s.current, numbers: wrongGuess(s, s.current) });
+      expect(r1.ok).toBe(true);
+      expect(JSON.stringify(s)).toBe(snapshot);
       const r = applyAction(s, { type: 'guess', player: 0, numbers: [...s.players[0].stand] });
       expect(r.ok).toBe(true);
       expect(JSON.stringify(s)).toBe(snapshot);
@@ -209,23 +271,24 @@ describe('Engine guarantees', () => {
   });
 
   it('R-36 createGame is deterministic for the same options', () => {
-    for (let seed = 1; seed <= 30; seed++) {
-      expect(createGame({ seed, names: NAMES })).toEqual(createGame({ seed, names: NAMES }));
-      expect(createGame({ seed, names: NAMES, startingPlayer: 1 })).toEqual(
-        createGame({ seed, names: NAMES, startingPlayer: 1 }),
-      );
+    for (const n of PLAYER_COUNTS) {
+      for (let seed = 1; seed <= 20; seed++) {
+        const names = namesFor(n);
+        expect(createGame({ seed, names })).toEqual(createGame({ seed, names }));
+        expect(createGame({ seed, names, startingPlayer: 1 })).toEqual(createGame({ seed, names, startingPlayer: 1 }));
+      }
     }
   });
 
   it('R-36 the same action sequence from the same state gives identical results (including reveal draws)', () => {
-    for (const seed of [4, 5, 6]) {
+    for (const [seed, n] of [[4, 2], [5, 3], [6, 4]]) {
       const actions: Action[] = [];
-      const first = playRandom(newGame(seed, 0), mulberry32(seed), Infinity, (_p, a) => actions.push(a));
-      let replay = newGame(seed, 0);
+      const first = playRandom(newGame(seed, 0, n), mulberry32(seed), Infinity, (_p, a) => actions.push(a));
+      let replay = newGame(seed, 0, n);
       for (const a of actions) replay = act(replay, a);
       expect(replay).toEqual(first);
       // Also from a structurally cloned start (no shared references needed).
-      let replay2 = clone(newGame(seed, 0));
+      let replay2 = clone(newGame(seed, 0, n));
       for (const a of actions) replay2 = act(replay2, a);
       expect(replay2).toEqual(first);
     }

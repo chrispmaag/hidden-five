@@ -43,3 +43,42 @@ export function append(parent: Node, children: (Child | Child[])[]): void {
 export function clear(el: Node): void {
   while (el.firstChild) el.removeChild(el.firstChild);
 }
+
+/** Remember which data-testid element had focus so a full re-render can restore it. */
+export interface FocusSnapshot {
+  testid: string;
+  start: number | null;
+  end: number | null;
+}
+
+export function captureFocus(root: HTMLElement): FocusSnapshot | null {
+  const active = document.activeElement as HTMLElement | null;
+  if (!active || !root.contains(active)) return null;
+  const testid = active.getAttribute('data-testid');
+  if (!testid) return null;
+  let start: number | null = null;
+  let end: number | null = null;
+  if (active instanceof HTMLInputElement) {
+    try {
+      start = active.selectionStart;
+      end = active.selectionEnd;
+    } catch {
+      /* not a text input */
+    }
+  }
+  return { testid, start, end };
+}
+
+export function restoreFocus(root: HTMLElement, snap: FocusSnapshot | null): void {
+  if (!snap) return;
+  const el = root.querySelector<HTMLElement>(`[data-testid="${snap.testid}"]`);
+  if (!el) return;
+  el.focus();
+  if (el instanceof HTMLInputElement && snap.start !== null) {
+    try {
+      el.setSelectionRange(snap.start, snap.end ?? snap.start);
+    } catch {
+      /* ignore */
+    }
+  }
+}

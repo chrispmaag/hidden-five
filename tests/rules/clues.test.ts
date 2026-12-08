@@ -4,6 +4,8 @@ import {
   ALL_NUMBERS,
   STAND_A,
   STAND_B,
+  STAND_C,
+  STAND_D,
   act,
   buildState,
   colorOf,
@@ -72,13 +74,22 @@ describe('Clues (common)', () => {
     });
   }
 
-  it('R-16 clue areas keep the order clues were asked in', () => {
-    const asked: number[][] = [[], []];
-    const end = playRandom(newGame(8), mulberry32(8), Infinity, (_p, a, _n) => {
-      if (a.type === 'sort' || a.type === 'compare') asked[a.player].push(a.tile);
-    });
-    expect(end.players[0].clues.map((c) => c.tile)).toEqual(asked[0]);
-    expect(end.players[1].clues.map((c) => c.tile)).toEqual(asked[1]);
+  it('R-16 clue areas keep the order clues were asked in (2-4 players)', () => {
+    for (const n of [2, 3, 4]) {
+      const asked: number[][] = [[], [], [], []];
+      const end = playRandom(newGame(8, 0, n), mulberry32(8), Infinity, (_p, a) => {
+        if (a.type === 'sort' || a.type === 'compare') asked[a.player].push(a.tile);
+      });
+      for (const p of end.players) expect(p.clues.map((c) => c.tile)).toEqual(asked[p.id]);
+    }
+  });
+
+  it('R-16 [N=4] a clue never changes any other player\'s clue area', () => {
+    let s = act(newGame(3, 2, 4), { type: 'reveal', player: 2, color: 1 });
+    const before = s.players.map((p) => p.clues);
+    s = act(s, { type: 'sort', player: 2, tile: s.pool[0] });
+    for (const id of [0, 1, 3]) expect(s.players[id].clues).toEqual(before[id]);
+    expect(s.players[2].clues).toHaveLength(1);
   });
 });
 
@@ -116,9 +127,9 @@ describe('Clue: SORT', () => {
     }
   });
 
-  it('R-17 every sort answer in random full games equals the oracle', () => {
+  it('R-17 every sort answer in random full 2-, 3- and 4-player games equals the oracle', () => {
     for (let seed = 1; seed <= 15; seed++) {
-      playRandom(newGame(seed), mulberry32(seed * 3), Infinity, (prev, a, next) => {
+      playRandom(newGame(seed, 0, 2 + (seed % 3)), mulberry32(seed * 3), Infinity, (prev, a, next) => {
         if (a.type !== 'sort') return;
         const expected = notchOf(prev.players[a.player].stand, a.tile);
         expect(next.players[a.player].clues.at(-1)).toEqual({ kind: 'sort', tile: a.tile, notch: expected });
@@ -147,9 +158,9 @@ describe('Clue: COMPARE', () => {
     });
   }
 
-  it('R-18 every compare answer in random full games equals the oracle', () => {
+  it('R-18 every compare answer in random full 2-, 3- and 4-player games equals the oracle', () => {
     for (let seed = 1; seed <= 15; seed++) {
-      playRandom(newGame(seed), mulberry32(seed * 5), Infinity, (prev, a, next) => {
+      playRandom(newGame(seed, 0, 2 + (seed % 3)), mulberry32(seed * 5), Infinity, (prev, a, next) => {
         if (a.type !== 'compare') return;
         const same = dotsOf(a.tile) === dotsOf(prev.players[a.player].stand[a.slot]);
         expect(next.players[a.player].clues.at(-1)).toEqual({ kind: 'compare', tile: a.tile, slot: a.slot, same });
@@ -162,5 +173,25 @@ describe('Clue: COMPARE', () => {
     for (const slot of [-1, 5, 6, 1.5, Number.NaN]) {
       expectError(s, { type: 'compare', player: 0, tile: s.pool[0], slot }, 'BAD_SLOT');
     }
+  });
+});
+
+describe('Who answers clues', () => {
+  it('R-43 answers depend only on the asker\'s stand, not on who sits next to them', () => {
+    const pool = [2, 10, 20, 33, 47, 60];
+    const tables = [
+      [STAND_A, STAND_B, STAND_C, STAND_D],
+      [STAND_A, STAND_D, STAND_B, STAND_C],
+      [STAND_A, STAND_C],
+      [STAND_A, STAND_B, STAND_D],
+    ];
+    const answers = tables.map((stands) => {
+      const s = buildState({ stands, pool, phase: 'clue', current: 0 });
+      return pool.flatMap((tile) => [
+        act(s, { type: 'sort', player: 0, tile }).players[0].clues.at(-1),
+        act(s, { type: 'compare', player: 0, tile, slot: tile % 5 }).players[0].clues.at(-1),
+      ]);
+    });
+    for (const a of answers.slice(1)) expect(a).toEqual(answers[0]);
   });
 });

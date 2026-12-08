@@ -1,9 +1,12 @@
 import type {
   GameSession,
   Intent,
+  PlayerId,
   PlayerView,
   RuleErrorCode,
   SessionStatus,
+  StartResult,
+  TableSeat,
 } from '../../src/engine/types';
 import type { TableHandlers } from '../../src/ui/state';
 import { vi, type Mock } from 'vitest';
@@ -22,6 +25,7 @@ export function makeView(overrides: Partial<PlayerView> = {}): PlayerView {
   return {
     me: 0,
     myName: 'Ada',
+    playerCount: 2,
     myStandColors: [1, 2, 3, 4, 0],
     myClues: [
       { kind: 'sort', tile: 41, notch: 4 },
@@ -64,6 +68,63 @@ export function makeView(overrides: Partial<PlayerView> = {}): PlayerView {
 /** Every number visible to player 0 in makeView(). */
 export const VISIBLE = [...OPP_STAND, ...POOL, 41, 33, 57, 20, 44];
 
+/**
+ * 4-player view from seat 1 ("Cy"). Seats: 0 Ana (host), 1 Cy (me), 2 Dee, 3 Eli.
+ * Eli guessed wrong and is out. Turn order after me: Dee, Eli, Ana.
+ */
+export const STANDS4: Record<number, number[]> = {
+  0: [2, 8, 14, 20, 26],
+  1: [...MY_SECRET],
+  2: [6, 17, 23, 29, 40],
+  3: [5, 11, 32, 38, 59],
+};
+
+export function makeView4(overrides: Partial<PlayerView> = {}): PlayerView {
+  const opp = (id: PlayerId, name: string, extra: Partial<PlayerView['opponents'][number]> = {}) => ({
+    id,
+    name,
+    stand: [...STANDS4[id]],
+    clues: [],
+    guessed: false,
+    eliminated: false,
+    ...extra,
+  });
+  return {
+    me: 1,
+    myName: 'Cy',
+    playerCount: 4,
+    myStandColors: [1, 2, 3, 4, 0],
+    myClues: [{ kind: 'sort', tile: 41, notch: 4 }],
+    myGuessed: false,
+    myEliminated: false,
+    opponents: [
+      opp(0, 'Ana', { clues: [{ kind: 'compare', tile: 12, slot: 0, same: true }] }),
+      opp(2, 'Dee'),
+      opp(3, 'Eli', { guessed: true, eliminated: true }),
+    ],
+    pool: [27, 50],
+    supplyCountByColor: [6, 6, 6, 6, 6],
+    supplyCount: 30,
+    current: 2,
+    phase: 'clue',
+    turn: 7,
+    winner: null,
+    log: [
+      { type: 'reveal', turn: 1, player: 0, tile: 12 },
+      { type: 'compare', turn: 1, player: 0, tile: 12, slot: 0, same: true },
+      { type: 'reveal', turn: 2, player: 1, tile: 41 },
+      { type: 'sort', turn: 2, player: 1, tile: 41, notch: 4 },
+      { type: 'guess', turn: 3, player: 3, numbers: [5, 11, 32, 38, 58], correct: false },
+      { type: 'reveal', turn: 4, player: 2, tile: 27 },
+    ],
+    ...overrides,
+  };
+}
+
+export function seat(id: PlayerId, name: string, extra: Partial<TableSeat> = {}): TableSeat {
+  return { id, name, isHost: id === 0, isAI: false, connected: true, ...extra };
+}
+
 export type MockHandlers = { [K in keyof TableHandlers]: Mock<TableHandlers[K]> };
 
 export function makeHandlers(): MockHandlers {
@@ -84,18 +145,35 @@ export function makeHandlers(): MockHandlers {
 
 type ActResult = { ok: true } | { ok: false; code: RuleErrorCode | 'NETWORK'; error: string };
 
-/** A scriptable in-memory GameSession. */
+export interface FakeOptions {
+  me?: PlayerId;
+  status?: SessionStatus;
+  seats?: TableSeat[];
+  /** Give the session a start() (host / vs-AI). */
+  host?: boolean;
+}
+
+/** A scriptable in-memory GameSession. Like the real one, subscribe/onStatus/onSeats fire immediately. */
 export class FakeSession implements GameSession {
-  readonly me = 0 as const;
+  me: PlayerId;
   intents: Intent[] = [];
   disposed = false;
   nextResult: ActResult = { ok: true };
+  startResult: StartResult = { ok: true };
+  start?: Mock<() => StartResult>;
   private viewCbs = new Set<(v: PlayerView) => void>();
   private statusCbs = new Set<(s: SessionStatus) => void>();
+  private seatCbs = new Set<(s: TableSeat[]) => void>();
   private current: PlayerView | null;
+  private currentStatus: SessionStatus;
+  private currentSeats: TableSeat[];
 
-  constructor(view: PlayerView | null = makeView()) {
+  constructor(view: PlayerView | null = makeView(), opts: FakeOptions = {}) {
     this.current = view;
+    this.me = opts.me ?? view?.me ?? 0;
+    this.currentStatus = opts.status ?? 'connected';
+    this.currentSeats = opts.seats ?? [];
+    if (opts.host) this.start = vi.fn(() => this.startResult);
   }
 
   subscribe(cb: (view: PlayerView) => void): () => void {
@@ -105,7 +183,13 @@ export class FakeSession implements GameSession {
   }
   onStatus(cb: (status: SessionStatus) => void): () => void {
     this.statusCbs.add(cb);
+    cb(this.currentStatus);
     return () => this.statusCbs.delete(cb);
+  }
+  onSeats(cb: (seats: TableSeat[]) => void): () => void {
+    this.seatCbs.add(cb);
+    cb(this.currentSeats);
+    return () => this.seatCbs.delete(cb);
   }
   async act(intent: Intent): Promise<ActResult> {
     this.intents.push(intent);
@@ -116,10 +200,15 @@ export class FakeSession implements GameSession {
   }
   emit(view: PlayerView): void {
     this.current = view;
-    this.viewCbs.forEach((cb) => cb(view));
+    [...this.viewCbs].forEach((cb) => cb(view));
   }
   status(s: SessionStatus): void {
-    this.statusCbs.forEach((cb) => cb(s));
+    this.currentStatus = s;
+    [...this.statusCbs].forEach((cb) => cb(s));
+  }
+  seats(list: TableSeat[]): void {
+    this.currentSeats = list;
+    [...this.seatCbs].forEach((cb) => cb(list));
   }
 }
 

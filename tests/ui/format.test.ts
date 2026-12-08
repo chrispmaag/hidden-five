@@ -33,24 +33,25 @@ describe('format', () => {
     expect(instructionText(makeView({ phase: 'reveal' }))).toBe(STATUS.reveal);
     expect(instructionText(makeView({ phase: 'clue' }))).toBe(STATUS.clue);
     expect(instructionText(makeView({ phase: 'mustGuess' }))).toBe(STATUS.mustGuess);
-    expect(instructionText(makeView({ current: 1 }))).toBe('Opponent’s turn…');
+    expect(instructionText(makeView({ current: 1 }))).toBe("Bob's turn\u2026");
     expect(outcomeText(makeView({ phase: 'over', winner: 0 }))).toBe('You win!');
-    expect(outcomeText(makeView({ phase: 'over', winner: 1 }))).toBe('You lose');
+    expect(outcomeText(makeView({ phase: 'over', winner: 1 }))).toBe('You lose \u2014 Bob found their five');
+    expect(outcomeText(makeView({ phase: 'over', winner: null }))).toBe('You lose \u2014 nobody found their five');
   });
 
   it('log sentences', () => {
     const v = makeView();
     expect(logSentence({ type: 'reveal', turn: 1, player: 0, tile: 23 }, v)).toBe('You revealed 23');
-    expect(logSentence({ type: 'sort', turn: 1, player: 1, tile: 37, notch: 3 }, v)).toBe('Opponent sorted 37 into notch 3');
+    expect(logSentence({ type: 'sort', turn: 1, player: 1, tile: 37, notch: 3 }, v)).toBe('Bob sorted 37 into notch 3');
     expect(logSentence({ type: 'compare', turn: 1, player: 0, tile: 12, slot: 1, same: false }, v)).toBe(
       'You compared 12 with slot 2: different dots',
     );
     expect(logSentence({ type: 'compare', turn: 1, player: 1, tile: 12, slot: 0, same: true }, v)).toBe(
-      'Opponent compared 12 with slot 1: same dots',
+      'Bob compared 12 with slot 1: same dots',
     );
-    expect(logSentence({ type: 'skipReveal', turn: 1, player: 1 }, v)).toMatch(/^Opponent skipped/);
+    expect(logSentence({ type: 'skipReveal', turn: 1, player: 1 }, v)).toMatch(/^Bob skipped/);
     expect(logSentence({ type: 'guess', turn: 1, player: 1, numbers: [1, 2, 3, 4, 5], correct: false }, v)).toBe(
-      'Opponent guessed 1, 2, 3, 4, 5: wrong',
+      'Bob guessed 1, 2, 3, 4, 5: wrong \u2014 Bob is out',
     );
     expect(logSentence({ type: 'end', turn: 1, winner: 0 }, v)).toBe('Game over: you win');
     expect(logSentence({ type: 'end', turn: 1, winner: null }, v)).toBe('Game over: no winner');

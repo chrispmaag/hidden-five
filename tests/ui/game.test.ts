@@ -1,17 +1,16 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mountGame, type GameController } from '../../src/ui/game';
-import { FakeSession, click, flush, makeView, q, typeInto } from './fixtures';
+import { FakeSession, click, flush, makeView, q, seat, typeInto } from './fixtures';
 
 let root: HTMLElement;
 let game: GameController | null = null;
-const callbacks = { playAgain: vi.fn(), backToLobby: vi.fn() };
+const callbacks = { backToLobby: vi.fn() };
 
 beforeEach(() => {
   document.body.innerHTML = '';
   root = document.createElement('div');
   document.body.appendChild(root);
-  callbacks.playAgain.mockReset();
   callbacks.backToLobby.mockReset();
 });
 afterEach(() => {
@@ -137,17 +136,58 @@ describe('mountGame flows', () => {
     expect(document.activeElement?.getAttribute('data-testid')).toBe('note-3');
   });
 
-  it('handles disconnect and end-of-game buttons', () => {
+  it('handles disconnect and back to lobby', () => {
     const s = new FakeSession(makeView());
     game = mountGame(root, s, callbacks);
     s.status('disconnected');
     expect(q(root, 'disconnected')!.textContent).toContain('Connection lost');
     click(root, 'back-to-lobby');
     expect(callbacks.backToLobby).toHaveBeenCalledOnce();
+  });
+
+  it('host: Play again calls session.start() and a new game resets marks', () => {
+    const s = new FakeSession(makeView(), { host: true, seats: [seat(0, 'Ada'), seat(1, 'Bob')] });
+    game = mountGame(root, s, callbacks);
+    click(root, 'board-cell-7');
+    typeInto(root, 'note-0', '7');
     s.emit(makeView({ phase: 'over', winner: 1, finalStands: [[7, 18, 24, 35, 46], [3, 9, 15, 22, 31]] }));
-    expect(q(root, 'game-over')!.textContent).toContain('You lose');
+    expect(q(root, 'game-over')!.textContent).toContain('You lose \u2014 Bob found their five');
+    expect(q(root, 'waiting-host')).toBeNull();
+    s.startResult = { ok: false, error: 'Cannot start now.' };
     click(root, 'play-again');
-    expect(callbacks.playAgain).toHaveBeenCalledOnce();
+    expect(s.start).toHaveBeenCalledOnce();
+    expect(q(root, 'toast')!.textContent).toContain('Cannot start now.');
+    s.startResult = { ok: true };
+    click(root, 'play-again');
+    s.emit(makeView({ turn: 1, log: [] }));
+    expect(q(root, 'game-over')).toBeNull();
+    expect(q(root, 'board-cell-7')!.classList.contains('crossed-manual')).toBe(false);
+    expect((q(root, 'note-0') as HTMLInputElement).value).toBe('');
+  });
+
+  it('guest: no Play again, waits for the host by name', () => {
+    const view = makeView({ me: 1, myName: 'Bob', opponents: [{ ...makeView().opponents[0], id: 0, name: 'Ana' }] });
+    const s = new FakeSession(view, { seats: [seat(0, 'Ana'), seat(1, 'Bob')] });
+    game = mountGame(root, s, callbacks);
+    s.emit({ ...view, phase: 'over', winner: 0, finalStands: [[3, 9, 15, 22, 31], [7, 18, 24, 35, 46]] });
+    expect(q(root, 'play-again')).toBeNull();
+    expect(q(root, 'waiting-host')!.textContent).toBe('Waiting for Ana to start a new game\u2026');
+    expect(q(root, 'back-to-lobby')).not.toBeNull();
+  });
+
+  it('a session with start() is not host if the host seat is someone else', () => {
+    const view = makeView({ me: 1, opponents: [{ ...makeView().opponents[0], id: 0, name: 'Ana' }], phase: 'over', winner: 0, finalStands: [[3, 9, 15, 22, 31], [7, 18, 24, 35, 46]] });
+    const s = new FakeSession(view, { host: true, seats: [seat(0, 'Ana'), seat(1, 'Ada')] });
+    game = mountGame(root, s, callbacks);
+    expect(q(root, 'play-again')).toBeNull();
+  });
+
+  it('marks disconnected opponents from seats', () => {
+    const s = new FakeSession(makeView(), { host: true, seats: [seat(0, 'Ada'), seat(1, 'Bob', { connected: false })] });
+    game = mountGame(root, s, callbacks);
+    expect(q(root, 'opp-disconnected-1')!.textContent).toBe('Disconnected');
+    s.seats([seat(0, 'Ada'), seat(1, 'Bob')]);
+    expect(q(root, 'opp-disconnected-1')).toBeNull();
   });
 
   it('dispose unsubscribes', () => {

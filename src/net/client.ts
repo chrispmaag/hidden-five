@@ -1,9 +1,13 @@
 /**
  * Guest side of an online game. Wraps a Transport to the host as a GameSession.
- * The guest only ever holds its own PlayerView; the host decides everything.
+ * The guest only ever holds its own PlayerView and the public seat list; the
+ * host decides everything. Guests cannot start games (no start()).
+ *
+ * Status: 'waiting' once seated, 'connected' from the first game view on,
+ * 'disconnected' once the link to the host is lost.
  */
-import type { GameSession, Intent, PlayerId, PlayerView, SessionStatus } from '../engine/types';
-import { networkError, type ActResult, type NetMessage } from './protocol';
+import type { GameSession, Intent, PlayerId, PlayerView, SessionStatus, TableSeat } from '../engine/types';
+import { networkError, rejectMessage, type ActResult, type NetMessage } from './protocol';
 import type { Transport } from './transport';
 
 export interface ClientOptions {
@@ -16,7 +20,7 @@ export interface ClientOptions {
   ackTimeoutMs?: number;
 }
 
-/** Resolves once the host has welcomed us; rejects on timeout, rejection or disconnect. */
+/** Resolves once the host has seated us (welcome + seat list); rejects on timeout, rejection or disconnect. */
 export function connectClient(transport: Transport, opts: ClientOptions): Promise<GameSession> {
   const helloRetryMs = opts.helloRetryMs ?? 500;
   const joinTimeoutMs = opts.joinTimeoutMs ?? 15000;
@@ -24,9 +28,11 @@ export function connectClient(transport: Transport, opts: ClientOptions): Promis
 
   let me: PlayerId | null = null;
   let latest: PlayerView | null = null;
+  let seats: TableSeat[] | null = null;
   let status: SessionStatus = 'waiting';
   let nextId = 1;
   const viewSubs = new Set<(v: PlayerView) => void>();
+  const seatSubs = new Set<(s: TableSeat[]) => void>();
   const statusSubs = new Set<(s: SessionStatus) => void>();
   const pending = new Map<number, { resolve: (r: ActResult) => void; timer: ReturnType<typeof setTimeout> }>();
 
@@ -45,6 +51,7 @@ export function connectClient(transport: Transport, opts: ClientOptions): Promis
   };
 
   const session: GameSession = {
+    /** Current seat; can change once when the host compacts seats at start. */
     get me(): PlayerId {
       return me ?? 1;
     },
@@ -57,6 +64,11 @@ export function connectClient(transport: Transport, opts: ClientOptions): Promis
       statusSubs.add(cb);
       cb(status);
       return () => statusSubs.delete(cb);
+    },
+    onSeats(cb) {
+      seatSubs.add(cb);
+      if (seats) cb(seats);
+      return () => seatSubs.delete(cb);
     },
     act(intent: Intent) {
       if (transport.closed) return Promise.resolve(networkError('Disconnected from the host.'));
@@ -90,27 +102,35 @@ export function connectClient(transport: Transport, opts: ClientOptions): Promis
       reject(err);
       transport.close();
     };
+    const maybeJoined = (): void => {
+      if (joined || me === null || seats === null) return;
+      joined = true;
+      stopJoining();
+      resolve(session);
+    };
 
     transport.onMessage((msg: NetMessage) => {
       switch (msg.t) {
         case 'welcome':
           me = msg.me;
-          if (!joined) {
-            joined = true;
-            stopJoining();
-            setStatus('connected');
-            resolve(session);
-          }
+          maybeJoined();
+          break;
+        case 'seats':
+          seats = msg.seats;
+          for (const cb of [...seatSubs]) cb(msg.seats);
+          maybeJoined();
           break;
         case 'view':
           latest = msg.view;
+          me = msg.view.me;
+          setStatus('connected');
           for (const cb of [...viewSubs]) cb(msg.view);
           break;
         case 'ack':
           settle(msg.id, msg.result);
           break;
         case 'reject':
-          fail(new Error(msg.reason));
+          fail(new Error(rejectMessage(msg.reason)));
           break;
       }
     });

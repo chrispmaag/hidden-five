@@ -5,6 +5,11 @@
  * applies the action to the clone, and returns the clone. All randomness
  * comes from the mulberry32 state stored in `state.rng`.
  *
+ * 2..4 players. Turns go seat+1 (wrapping), skipping eliminated players.
+ * A wrong guess eliminates the guesser; the game ends when one player is
+ * left (or on a correct guess). If the current player is eliminated, the
+ * turn passes at once and the next player's phase is computed fresh.
+ *
  * Error precedence (first matching check wins):
  *   GAME_OVER → UNKNOWN_PLAYER →
  *   guess:  ALREADY_GUESSED → BAD_GUESS_FORMAT
@@ -12,6 +17,8 @@
  */
 import {
   COLORS,
+  MAX_PLAYERS,
+  MIN_PLAYERS,
   STAND_SIZE,
   type Action,
   type Color,
@@ -33,12 +40,22 @@ import { nextRandom, seedToState } from './rng';
 // Small helpers
 // ---------------------------------------------------------------------------
 
-export function otherPlayer(p: PlayerId): PlayerId {
-  return p === 0 ? 1 : 0;
+/** A seat id that exists in this game (0..players.length-1). */
+export function isSeat(state: GameState, p: unknown): p is PlayerId {
+  return typeof p === 'number' && Number.isInteger(p) && p >= 0 && p < state.players.length;
 }
 
-export function isPlayerId(p: unknown): p is PlayerId {
-  return p === 0 || p === 1;
+/**
+ * The next non-eliminated seat after `from` in seat order (wrapping).
+ * Returns `from` itself if nobody else is left.
+ */
+export function nextActivePlayer(state: GameState, from: PlayerId): PlayerId {
+  const n = state.players.length;
+  for (let step = 1; step <= n; step++) {
+    const p = ((from + step) % n) as PlayerId;
+    if (!state.players[p].eliminated) return p;
+  }
+  return from;
 }
 
 /** Deep copy of a game state (all fields are plain data). */
@@ -121,6 +138,14 @@ export function legalIntents(view: PlayerView): Intent[] {
 // ---------------------------------------------------------------------------
 
 export function createGame(opts: CreateGameOptions): GameState {
+  const names = opts.names;
+  if (!Array.isArray(names) || names.length < MIN_PLAYERS || names.length > MAX_PLAYERS) {
+    throw new RangeError(`A game needs ${MIN_PLAYERS}..${MAX_PLAYERS} player names.`);
+  }
+  const count = names.length;
+  if (opts.startingPlayer !== undefined && !(Number.isInteger(opts.startingPlayer) && opts.startingPlayer >= 0 && opts.startingPlayer < count)) {
+    throw new RangeError(`startingPlayer must be a seat 0..${count - 1}.`);
+  }
   let rng = seedToState(opts.seed);
   const rand = (): number => {
     const [v, s] = nextRandom(rng);
@@ -135,9 +160,9 @@ export function createGame(opts: CreateGameOptions): GameState {
     return list.splice(i, 1)[0];
   };
 
-  const players: PlayerState[] = ([0, 1] as PlayerId[]).map((id) => ({
-    id,
-    name: opts.names[id],
+  const players: PlayerState[] = names.map((name, id) => ({
+    id: id as PlayerId,
+    name: String(name),
     stand: COLORS.map(take).sort((a, b) => a - b),
     clues: [],
     guessed: false,
@@ -145,7 +170,8 @@ export function createGame(opts: CreateGameOptions): GameState {
   }));
   const pool = COLORS.map(take);
   const supply = byColor.flat().sort((a, b) => a - b);
-  const current: PlayerId = opts.startingPlayer ?? (rand() < 0.5 ? 0 : 1);
+  // Supply = 60 - 5·N - 5 (45 / 40 / 35 for 2 / 3 / 4 players).
+  const current = (opts.startingPlayer ?? Math.min(count - 1, Math.floor(rand() * count))) as PlayerId;
 
   return {
     seed: opts.seed,
@@ -173,7 +199,7 @@ export function applyAction(state: GameState, action: Action): Result {
   if (state.phase === 'over') return fail('GAME_OVER', 'The game is over.');
   if (!action || typeof action !== 'object') return fail('WRONG_PHASE', 'Malformed action.');
   const p = action.player;
-  if (!isPlayerId(p) || !state.players[p]) return fail('UNKNOWN_PLAYER', `Unknown player: ${String(p)}`);
+  if (!isSeat(state, p)) return fail('UNKNOWN_PLAYER', `Unknown player: ${String(p)}`);
 
   if (action.type === 'guess') return applyGuess(state, p, action.numbers);
 
@@ -234,15 +260,16 @@ function applyClue(state: GameState, p: PlayerId, tile: number, slot: number | n
   return { ok: true, state: s };
 }
 
-/** Hands the turn to the other player and works out their starting phase. Mutates `s`. */
+/** Hands the turn to the next non-eliminated player and works out their starting phase. Mutates `s`. */
 function passTurn(s: GameState): void {
-  s.current = otherPlayer(s.current);
+  s.current = nextActivePlayer(s, s.current);
   s.turn += 1;
   s.phase = nextPhase(s.supply.length, s.pool.length);
   if (s.phase === 'clue') s.log.push({ type: 'skipReveal', turn: s.turn, player: s.current });
 }
 
 function applyGuess(state: GameState, p: PlayerId, numbers: unknown): Result {
+  // Eliminated players have used their guess, so they get ALREADY_GUESSED too.
   if (state.players[p].guessed) return fail('ALREADY_GUESSED', 'You have already used your guess.');
   if (!isValidGuessFormat(numbers)) {
     return fail('BAD_GUESS_FORMAT', 'A guess must be 5 different numbers from 1 to 60 in ascending order.');
@@ -259,8 +286,14 @@ function applyGuess(state: GameState, p: PlayerId, numbers: unknown): Result {
   } else {
     me.eliminated = true;
     const alive = s.players.filter((pl) => !pl.eliminated);
-    // With two players a wrong guess always leaves exactly one survivor, who wins.
-    if (alive.length <= 1) endGame(s, alive.length === 1 ? alive[0].id : null);
+    if (alive.length <= 1) {
+      // Last player standing wins (always the case with two players).
+      endGame(s, alive.length === 1 ? alive[0].id : null);
+    } else if (s.current === p) {
+      // Eliminated mid-turn (or in mustGuess): the turn moves on immediately.
+      // A tile revealed earlier this turn simply stays in the pool.
+      passTurn(s);
+    }
   }
   return { ok: true, state: s };
 }

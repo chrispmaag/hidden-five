@@ -1,12 +1,21 @@
-import type { GameSession, Intent, PlayerView } from '../engine/types';
-import { h, clear } from './dom';
+import type { GameSession, Intent, PlayerId, PlayerView, TableSeat } from '../engine/types';
+import { captureFocus, clear, h, restoreFocus } from './dom';
 import { canGuess } from './format';
-import { createUiState, parseGuess, type TableHandlers, type UiState } from './state';
+import { createUiState, parseGuess, resetForNewGame, type TableHandlers, type UiState } from './state';
 import { renderTable } from './table';
 
 export interface GameCallbacks {
-  playAgain(): void;
   backToLobby(): void;
+}
+
+/**
+ * Whether this browser may start games: the session exposes start() and,
+ * if seats are known, the host seat is mine.
+ */
+export function isHostSession(session: GameSession, seats: TableSeat[], myId: PlayerId): boolean {
+  if (typeof session.start !== 'function') return false;
+  const host = seats.find((s) => s.isHost);
+  return !host || host.id === myId;
 }
 
 export interface GameController {
@@ -119,12 +128,29 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
       ui.toast = null;
       render();
     },
-    playAgain: () => callbacks.playAgain(),
+    playAgain() {
+      if (!session.start) return;
+      try {
+        const res = session.start();
+        if (!res.ok) showToast(res.error);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err));
+      }
+    },
     backToLobby: () => callbacks.backToLobby(),
   };
 
+  const refreshHost = () => {
+    ui.isHost = isHostSession(session, ui.seats, latest?.me ?? session.me);
+  };
+
   const unsubView = session.subscribe((view) => {
+    const prev = latest;
+    if (prev && ((prev.phase === 'over' && view.phase !== 'over') || view.log.length < prev.log.length)) {
+      resetForNewGame(ui);
+    }
     latest = view;
+    refreshHost();
     const canClue = view.phase === 'clue' && view.current === view.me;
     if (ui.selected !== null && (!canClue || !view.pool.includes(ui.selected))) ui.selected = null;
     if (!canGuess(view)) ui.guessOpen = false;
@@ -134,6 +160,12 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
     ui.connection = status;
     render();
   });
+  const unsubSeats = session.onSeats((seats) => {
+    ui.seats = seats;
+    refreshHost();
+    render();
+  });
+  refreshHost();
   render();
 
   return {
@@ -144,44 +176,7 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
       clearTimeout(toastTimer);
       unsubView();
       unsubStatus();
+      unsubSeats();
     },
   };
-}
-
-interface FocusSnapshot {
-  testid: string;
-  start: number | null;
-  end: number | null;
-}
-
-function captureFocus(root: HTMLElement): FocusSnapshot | null {
-  const active = document.activeElement as HTMLElement | null;
-  if (!active || !root.contains(active)) return null;
-  const testid = active.getAttribute('data-testid');
-  if (!testid) return null;
-  let start: number | null = null;
-  let end: number | null = null;
-  if (active instanceof HTMLInputElement) {
-    try {
-      start = active.selectionStart;
-      end = active.selectionEnd;
-    } catch {
-      /* not a text input */
-    }
-  }
-  return { testid, start, end };
-}
-
-function restoreFocus(root: HTMLElement, snap: FocusSnapshot | null): void {
-  if (!snap) return;
-  const el = root.querySelector<HTMLElement>(`[data-testid="${snap.testid}"]`);
-  if (!el) return;
-  el.focus();
-  if (el instanceof HTMLInputElement && snap.start !== null) {
-    try {
-      el.setSelectionRange(snap.start, snap.end ?? snap.start);
-    } catch {
-      /* ignore */
-    }
-  }
 }

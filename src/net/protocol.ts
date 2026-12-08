@@ -1,18 +1,27 @@
 /**
  * Wire protocol between the authoritative host and a guest.
  *
- *   guest → host   {t:'hello', name}        ask for a seat (resent until welcomed)
+ *   guest → host   {t:'hello', name}        ask for a seat (resent until welcomed; idempotent)
  *                  {t:'act', id, intent}    submit an intent for the guest's own seat
- *   host → guest   {t:'welcome', me}        seat assignment
+ *   host → guest   {t:'welcome', me}        seat assignment; sent again if start() renumbers seats
+ *                  {t:'seats', seats}       the whole table (TableSeat[]) after every change
  *                  {t:'view', view}         latest PlayerView for the guest's seat
  *                  {t:'ack', id, result}    rule result for act `id` (sent after the view)
- *                  {t:'reject', reason}     table full / closed
+ *                  {t:'reject', reason}     'full' (4 seats taken) or 'started'; link then closes
  *   either way     {t:'ping'}               heartbeat (consumed by withHeartbeat)
  *
  * The guest never names a player id: the host always acts for the seat
- * bound to the connection, so a guest cannot act for the host's seat.
+ * bound to the connection, so a guest cannot act for another seat.
  */
-import { STAND_SIZE, type Color, type Intent, type PlayerId, type PlayerView, type RuleErrorCode } from '../engine/types';
+import {
+  STAND_SIZE,
+  type Color,
+  type Intent,
+  type PlayerId,
+  type PlayerView,
+  type RuleErrorCode,
+  type TableSeat,
+} from '../engine/types';
 
 export type ActResult = { ok: true } | { ok: false; code: RuleErrorCode | 'NETWORK'; error: string };
 
@@ -20,9 +29,19 @@ export type GuestToHost = { t: 'hello'; name: string } | { t: 'act'; id: number;
 
 export type HostToGuest =
   | { t: 'welcome'; me: PlayerId }
+  | { t: 'seats'; seats: TableSeat[] }
   | { t: 'view'; view: PlayerView }
   | { t: 'ack'; id: number; result: ActResult }
-  | { t: 'reject'; reason: string };
+  | { t: 'reject'; reason: RejectReason };
+
+export type RejectReason = 'full' | 'started';
+
+/** User-facing text for a rejection (joinOnline rejects with an Error carrying this message). */
+export function rejectMessage(reason: string): string {
+  if (reason === 'full') return 'This table is full (4 players).';
+  if (reason === 'started') return 'This game has already started.';
+  return `The host refused the connection (${reason}).`;
+}
 
 export type PingMessage = { t: 'ping' };
 

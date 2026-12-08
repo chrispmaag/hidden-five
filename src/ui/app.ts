@@ -1,6 +1,8 @@
-import type { AILevel, GameSession, PlayerView, TransportKind } from '../engine/types';
-import { mountGame, type GameController } from './game';
+import type { AILevel, GameSession, PlayerView, SessionStatus, TableSeat, TransportKind } from '../engine/types';
+import { captureFocus, clear, h, restoreFocus } from './dom';
+import { isHostSession, mountGame, type GameController } from './game';
 import { renderLobby, type LobbyController } from './lobby';
+import { renderWaitingRoom } from './waiting';
 
 /** The session factory functions from src/net/session.ts (injected for testability). */
 export interface SessionApi {
@@ -16,12 +18,7 @@ export interface AppConfig {
   /** location.origin + location.pathname */
   shareBase: string;
   storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
-  /** Retries for a guest re-joining after "Play again" while the host re-opens the table. */
-  rejoinAttempts?: number;
-  rejoinDelayMs?: number;
 }
-
-type Mode = { kind: 'ai'; level: AILevel } | { kind: 'host'; code: string } | { kind: 'guest'; code: string };
 
 export interface App {
   readonly session: GameSession | null;
@@ -39,7 +36,7 @@ export function createApp(root: HTMLElement, api: SessionApi, config: AppConfig)
   let session: GameSession | null = null;
   let game: GameController | null = null;
   let lobby: LobbyController | null = null;
-  let stopStatus: (() => void) | null = null;
+  let stopWatch: (() => void) | null = null;
   let playerName = readName();
   let joinCode = config.joinCode ?? null;
   /** Incremented whenever the current flow is abandoned, so stale async results are dropped. */
@@ -63,8 +60,8 @@ export function createApp(root: HTMLElement, api: SessionApi, config: AppConfig)
 
   function teardown() {
     epoch++;
-    stopStatus?.();
-    stopStatus = null;
+    stopWatch?.();
+    stopWatch = null;
     game?.dispose();
     game = null;
     session?.dispose();
@@ -88,12 +85,7 @@ export function createApp(root: HTMLElement, api: SessionApi, config: AppConfig)
         },
         joinTable: (code, name) => {
           saveName(name);
-          void join(code, 1);
-        },
-        cancelHosting: () => {
-          teardown();
-          lobby?.hideHosting();
-          lobby?.setBusy(false);
+          void join(code);
         },
       },
     );
@@ -101,69 +93,113 @@ export function createApp(root: HTMLElement, api: SessionApi, config: AppConfig)
     joinCode = null;
   }
 
-  function startGame(s: GameSession, mode: Mode) {
+  /**
+   * Show the waiting room (online) until the session is 'connected' and a
+   * view has arrived, then mount the game table for the rest of the session.
+   */
+  function enterSession(s: GameSession, code: string | null) {
     session = s;
     lobby = null;
-    root.dataset.screen = 'table';
-    game = mountGame(root, s, {
-      playAgain: () => playAgain(mode),
-      backToLobby: () => showLobby(),
-    });
+    let status: SessionStatus = 'waiting';
+    let seats: TableSeat[] = [];
+    let hasView = false;
+    let error: string | null = null;
+    let starting = false;
+    let armed = false;
+
+    const update = () => {
+      if (!armed || game || session !== s) return;
+      if (status === 'connected' && hasView) {
+        stopWatch?.();
+        stopWatch = null;
+        root.dataset.screen = 'table';
+        game = mountGame(root, s, { backToLobby: () => showLobby() });
+        return;
+      }
+      if (code === null) {
+        root.dataset.screen = 'connecting';
+        clear(root);
+        root.appendChild(h('div', { class: 'panel center', role: 'status', testid: 'connecting', text: 'Starting the game…' }));
+        return;
+      }
+      root.dataset.screen = 'waiting';
+      const focus = captureFocus(root);
+      renderWaitingRoom(
+        root,
+        {
+          code,
+          link: shareLink(config.shareBase, code, config.kind),
+          seats,
+          myId: s.me,
+          isHost: isHostSession(s, seats, s.me),
+          status,
+          error,
+          starting,
+        },
+        {
+          start: () => {
+            if (!s.start) return;
+            error = null;
+            starting = true;
+            update();
+            let res;
+            try {
+              res = s.start();
+            } catch (err) {
+              res = { ok: false as const, error: message(err) };
+            }
+            starting = false;
+            if (!res.ok) error = res.error;
+            update();
+          },
+          leave: () => showLobby(),
+        },
+      );
+      restoreFocus(root, focus);
+    };
+
+    const unsubs = [
+      s.onStatus((st) => {
+        status = st;
+        update();
+      }),
+      s.onSeats((list) => {
+        seats = list;
+        update();
+      }),
+      s.subscribe(() => {
+        hasView = true;
+        update();
+      }),
+    ];
+    stopWatch = () => unsubs.forEach((u) => u());
+    armed = true;
+    update();
   }
 
   function startAI(level: AILevel) {
     teardown();
     try {
-      startGame(api.startVsAI({ level, seed: config.seed, name: playerName }), { kind: 'ai', level });
+      enterSession(api.startVsAI({ level, seed: config.seed, name: playerName }), null);
     } catch (err) {
       showLobby();
       lobby?.setError(`Could not start the game: ${message(err)}`);
     }
   }
 
-  async function host(code?: string) {
+  async function host() {
     if (lobby) teardown();
     else showLobby();
     const my = epoch;
-    lobby?.hideHosting();
     lobby?.setBusy(true);
     lobby?.setStatus('Creating table…');
     try {
-      // When re-opening the same code after "Play again", the old table may
-      // take a moment to release it, so retry a few times.
-      const attempts = code ? (config.rejoinAttempts ?? 8) : 1;
-      let res: { code: string; session: GameSession } | null = null;
-      for (let i = 0; !res; i++) {
-        try {
-          res = await api.hostOnline({ name: playerName, seed: config.seed, kind: config.kind, code });
-        } catch (err) {
-          if (i + 1 >= attempts || my !== epoch) throw err;
-          await new Promise((r) => setTimeout(r, config.rejoinDelayMs ?? 1500));
-        }
-      }
+      const res = await api.hostOnline({ name: playerName, seed: config.seed, kind: config.kind });
       if (my !== epoch) {
         res.session.dispose();
         return;
       }
-      session = res.session;
-      lobby?.setStatus('');
-      lobby?.showHosting(res.code, shareLink(config.shareBase, res.code, config.kind));
-      // Allow switching to a solo game while waiting.
-      lobby?.setBusy(false);
-      const createBtn = root.querySelector<HTMLButtonElement>('[data-testid="create-table"]');
-      if (createBtn) createBtn.disabled = true;
-      const hosted = res.session;
-      stopStatus = hosted.onStatus((status) => {
-        if (my !== epoch) return;
-        if (status === 'connected' && !game) {
-          startGame(hosted, { kind: 'host', code: res.code });
-        } else if (status === 'disconnected' && !game) {
-          teardown();
-          lobby?.hideHosting();
-          lobby?.setBusy(false);
-          lobby?.setError('The table was closed. Try creating it again.');
-        }
-      });
+      enterSession(res.session, res.code);
     } catch (err) {
       if (my !== epoch) return;
       lobby?.setBusy(false);
@@ -172,39 +208,26 @@ export function createApp(root: HTMLElement, api: SessionApi, config: AppConfig)
     }
   }
 
-  async function join(code: string, attempts: number) {
+  async function join(code: string) {
     if (lobby) teardown();
     else showLobby();
     const my = epoch;
     lobby?.setBusy(true);
     lobby?.setError('');
     lobby?.setStatus(`Joining table ${code}…`);
-    let lastErr: unknown = null;
-    for (let i = 0; i < attempts; i++) {
-      if (i > 0) await new Promise((r) => setTimeout(r, config.rejoinDelayMs ?? 1500));
-      if (my !== epoch) return;
-      try {
-        const s = await api.joinOnline({ code, name: playerName, kind: config.kind });
-        if (my !== epoch) {
-          s.dispose();
-          return;
-        }
-        startGame(s, { kind: 'guest', code });
+    try {
+      const s = await api.joinOnline({ code, name: playerName, kind: config.kind });
+      if (my !== epoch) {
+        s.dispose();
         return;
-      } catch (err) {
-        lastErr = err;
       }
+      enterSession(s, code);
+    } catch (err) {
+      if (my !== epoch) return;
+      lobby?.setBusy(false);
+      lobby?.setStatus('');
+      lobby?.setError(`Could not join table ${code}: ${message(err)}`);
     }
-    if (my !== epoch) return;
-    lobby?.setBusy(false);
-    lobby?.setStatus('');
-    lobby?.setError(`Could not join table ${code}: ${message(lastErr)}`);
-  }
-
-  function playAgain(mode: Mode) {
-    if (mode.kind === 'ai') startAI(mode.level);
-    else if (mode.kind === 'host') void host(mode.code);
-    else void join(mode.code, config.rejoinAttempts ?? 8);
   }
 
   return {
