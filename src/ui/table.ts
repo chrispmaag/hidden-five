@@ -5,6 +5,8 @@ import { clear, h } from './dom';
 import {
   STATUS,
   canGuess,
+  guessResultText,
+  guessResults,
   hostName,
   newestPoolTile,
   instructionText,
@@ -14,6 +16,8 @@ import {
   outcomeText,
   playerName,
   turnText,
+  wrongSlotLines,
+  type GuessResult,
 } from './format';
 import type { TableHandlers, UiState } from './state';
 import { colorName, glyph, tileBack, tileFace, tileLabel } from './tile';
@@ -140,6 +144,7 @@ function renderGameOver(view: PlayerView, ui: UiState, handlers: TableHandlers):
     'section',
     { class: `panel game-over${win ? ' is-win' : ' is-loss'}`, testid: 'game-over', 'aria-labelledby': 'over-title' },
     h('h2', { id: 'over-title', class: 'over-title', text: outcomeText(view) }),
+    renderGuessResults(view),
     stands ? h('div', { class: 'final-stands' }, order.map(standRow)) : null,
     h(
       'div',
@@ -150,6 +155,56 @@ function renderGameOver(view: PlayerView, ui: UiState, handlers: TableHandlers):
       h('button', { type: 'button', class: 'btn', testid: 'back-to-lobby', onclick: () => handlers.backToLobby(), text: 'Back to lobby' }),
     ),
   );
+}
+
+/** Every guess of the game: a congratulation, or the guess next to the real numbers. */
+function renderGuessResults(view: PlayerView): HTMLElement | null {
+  const results = guessResults(view);
+  if (!results.length) return null;
+  return h('div', { class: 'guess-results', testid: 'guess-results' }, results.map((r) => renderGuessResult(r, view)));
+}
+
+function renderGuessResult(r: GuessResult, view: PlayerView): HTMLElement {
+  const id = r.player;
+  const head = h('p', { class: 'guess-result-text', testid: `guess-result-text-${id}`, text: guessResultText(r, view) });
+  const box = h(
+    'div',
+    { class: `guess-result ${r.correct ? 'is-correct' : 'is-wrong'}`, testid: `guess-result-${id}` },
+    head,
+  );
+  box.setAttribute('data-correct', String(r.correct));
+  if (r.correct || !r.actual.length) return box;
+
+  const row = (label: string, nums: number[], kind: 'guessed' | 'actual') =>
+    h(
+      'div',
+      { class: 'guess-compare-row' },
+      h('span', { class: 'guess-compare-label', text: label }),
+      h(
+        'div',
+        { class: 'tile-row', testid: `guess-${kind}-${id}` },
+        nums.map((n, i) => {
+          const wrong = r.wrongSlots.includes(i);
+          const el = tileFace(n, {
+            size: 'sm',
+            className: wrong ? (kind === 'guessed' ? 'slot-wrong' : 'slot-fix') : 'slot-ok',
+            testid: `guess-${kind}-${id}-${i}`,
+          });
+          el.setAttribute('data-match', String(!wrong));
+          return el;
+        }),
+      ),
+    );
+  box.append(
+    h(
+      'div',
+      { class: 'guess-compare' },
+      row(id === view.me ? 'Your guess' : 'Guessed', r.guessed, 'guessed'),
+      row('Actual', r.actual, 'actual'),
+    ),
+    h('ul', { class: 'guess-wrong-list', testid: `guess-wrong-list-${id}` }, wrongSlotLines(r).map((t) => h('li', { text: t }))),
+  );
+  return box;
 }
 
 function renderDisconnected(view: PlayerView, ui: UiState, handlers: TableHandlers): HTMLElement {

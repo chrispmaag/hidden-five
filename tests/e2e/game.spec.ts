@@ -163,6 +163,7 @@ test.describe('vs computer', () => {
 
     await guess(page, stand);
     await expect(page.getByTestId('game-over')).toContainText('You win!');
+    await expect(page.getByTestId('guess-result-text-0')).toHaveText(/Congratulations/);
     await expect(table(page)).toHaveAttribute('data-phase', 'over');
   });
 
@@ -172,8 +173,17 @@ test.describe('vs computer', () => {
     await page.getByTestId('play-ai-hard').click();
     await playOneTurn(page);
     const stand = await standOf(page, 0);
-    await guess(page, wrongGuess(stand));
+    const wrong = wrongGuess(stand);
+    await guess(page, wrong);
     await expect(page.getByTestId('game-over')).toContainText('You lose');
+    await expect(page.getByTestId('guess-result-0')).toHaveAttribute('data-correct', 'false');
+    await expect(page.getByTestId('guess-result-text-0')).toContainText('1 of 5 numbers was wrong');
+    const slot = wrong.findIndex((n, i) => n !== stand[i]);
+    await expect(page.getByTestId(`guess-guessed-0-${slot}`)).toHaveAttribute('data-n', String(wrong[slot]));
+    await expect(page.getByTestId(`guess-actual-0-${slot}`)).toHaveAttribute('data-n', String(stand[slot]));
+    await expect(page.getByTestId('guess-wrong-list-0')).toContainText(
+      `Slot ${slot + 1}: guessed ${wrong[slot]}, actually ${stand[slot]}`,
+    );
 
     await page.getByTestId('play-again').click();
     await expect(table(page)).toBeVisible();

@@ -897,6 +897,61 @@ input.note.nc4 { border-color: var(--c4); }
 .game-over p {
   margin: 0;
 }
+.guess-results {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.guess-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--bad);
+  background: #fdf3f2;
+}
+.guess-result.is-correct {
+  border-color: var(--good);
+  background: #eef7f1;
+}
+.guess-result-text {
+  font-weight: 700;
+}
+.guess-result.is-correct .guess-result-text {
+  color: var(--good);
+}
+.guess-compare {
+  display: grid;
+  gap: 6px;
+}
+.guess-compare-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.guess-compare-label {
+  min-width: 6.5em;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.tile.slot-ok {
+  opacity: 0.55;
+}
+.tile.slot-wrong {
+  outline: 3px solid var(--bad);
+  outline-offset: 2px;
+  text-decoration: line-through;
+}
+.tile.slot-fix {
+  outline: 3px solid var(--good);
+  outline-offset: 2px;
+}
+.guess-wrong-list {
+  margin: 0;
+  padding-left: 1.2em;
+  font-size: 0.9rem;
+}
 .final-stands {
   display: flex;
   flex-wrap: wrap;

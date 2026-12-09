@@ -150,7 +150,14 @@ describe('mountGame flows', () => {
     game = mountGame(root, s, callbacks);
     click(root, 'board-cell-7');
     typeInto(root, 'note-0', '7');
-    s.emit(makeView({ phase: 'over', winner: 1, finalStands: [[7, 18, 24, 35, 46], [3, 9, 15, 22, 31]] }));
+    s.emit(
+      makeView({
+        phase: 'over',
+        winner: 1,
+        finalStands: [[7, 18, 24, 35, 46], [3, 9, 15, 22, 31]],
+        log: [{ type: 'guess', turn: 5, player: 1, numbers: [3, 9, 15, 22, 31], correct: true }],
+      }),
+    );
     expect(q(root, 'game-over')!.textContent).toContain('You lose \u2014 Bob found their five');
     expect(q(root, 'waiting-host')).toBeNull();
     s.startResult = { ok: false, error: 'Cannot start now.' };

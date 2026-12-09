@@ -116,9 +116,43 @@ describe('renderTable phases', () => {
     expect(handlers.backToLobby).toHaveBeenCalledOnce();
   });
 
+  it('over: a wrong guess shows the guess next to the real numbers', () => {
+    const log = [{ type: 'guess' as const, turn: 6, player: 0 as const, numbers: [7, 13, 24, 35, 51], correct: false }];
+    renderTable(root, makeView({ phase: 'over', winner: 1, finalStands: [MY_SECRET, OPP_STAND], log }), createUiState(), makeHandlers());
+    const box = q(root, 'guess-result-0')!;
+    expect(box.getAttribute('data-correct')).toBe('false');
+    expect(q(root, 'game-over')!.textContent).toContain('You lose \u2014 your guess was wrong');
+    expect(q(root, 'guess-result-text-0')!.textContent).toBe('You guessed wrong and were eliminated: 2 of 5 numbers were wrong.');
+    const nums = (kind: string) => [0, 1, 2, 3, 4].map((i) => q(root, `guess-${kind}-0-${i}`)!.getAttribute('data-n'));
+    expect(nums('guessed')).toEqual(['7', '13', '24', '35', '51']);
+    expect(nums('actual')).toEqual(['7', '18', '24', '35', '46']);
+    const match = [0, 1, 2, 3, 4].map((i) => q(root, `guess-guessed-0-${i}`)!.getAttribute('data-match'));
+    expect(match).toEqual(['true', 'false', 'true', 'true', 'false']);
+    expect(q(root, 'guess-guessed-0-1')!.classList.contains('slot-wrong')).toBe(true);
+    expect(q(root, 'guess-actual-0-1')!.classList.contains('slot-fix')).toBe(true);
+    expect(q(root, 'guess-wrong-list-0')!.textContent).toContain('Slot 2: guessed 13, actually 18');
+    expect(box.textContent).toContain('Your guess');
+  });
+
+  it('over: a correct guess is congratulated without a comparison', () => {
+    const log = [{ type: 'guess' as const, turn: 6, player: 0 as const, numbers: [...MY_SECRET], correct: true }];
+    renderTable(root, makeView({ phase: 'over', winner: 0, finalStands: [MY_SECRET, OPP_STAND], log }), createUiState(), makeHandlers());
+    expect(q(root, 'guess-result-0')!.getAttribute('data-correct')).toBe('true');
+    expect(q(root, 'guess-result-text-0')!.textContent).toBe('Congratulations \u2014 you guessed all five numbers correctly!');
+    expect(q(root, 'guess-guessed-0')).toBeNull();
+    expect(q(root, 'guess-wrong-list-0')).toBeNull();
+  });
+
   it('over: loss and no-winner both say "You lose"', () => {
-    renderTable(root, makeView({ phase: 'over', winner: 1, finalStands: [MY_SECRET, OPP_STAND] }), createUiState(), makeHandlers());
+    const bobRight = { type: 'guess' as const, turn: 5, player: 1 as const, numbers: [...OPP_STAND], correct: true };
+    renderTable(
+      root,
+      makeView({ phase: 'over', winner: 1, finalStands: [MY_SECRET, OPP_STAND], log: [bobRight] }),
+      createUiState(),
+      makeHandlers(),
+    );
     expect(q(root, 'game-over')!.textContent).toContain('You lose \u2014 Bob found their five');
+    expect(q(root, 'guess-result-text-1')!.textContent).toBe('Bob guessed all five numbers correctly.');
     renderTable(root, makeView({ phase: 'over', winner: null, finalStands: [MY_SECRET, OPP_STAND] }), createUiState(), makeHandlers());
     expect(q(root, 'game-over')!.textContent).toContain('You lose');
   });
@@ -327,7 +361,8 @@ describe('4-player table', () => {
 
   it('end screen: winner by name and every final stand labelled', () => {
     const finalStands = [STANDS4[0], STANDS4[1], STANDS4[2], STANDS4[3]];
-    renderTable(root, makeView4({ phase: 'over', winner: 2, finalStands }), createUiState(), makeHandlers());
+    const deeRight = { type: 'guess' as const, turn: 9, player: 2 as const, numbers: [...STANDS4[2]], correct: true };
+    renderTable(root, makeView4({ phase: 'over', winner: 2, finalStands, log: [deeRight] }), createUiState(), makeHandlers());
     const over = q(root, 'game-over')!;
     expect(over.querySelector('h2')!.textContent).toBe('You lose \u2014 Dee found their five');
     for (const id of [0, 1, 2, 3]) expect(q(root, `final-stand-${id}`)!.textContent).toContain(String(STANDS4[id][0]));

@@ -55,7 +55,58 @@ export function hostName(view: PlayerView | null, seats: TableSeat[]): string {
 export function outcomeText(view: PlayerView): string {
   if (view.winner === view.me) return 'You win!';
   if (view.winner === null) return 'You lose — nobody found their five';
-  return `You lose — ${playerName(view, view.winner)} found their five`;
+  if (view.log.some((e) => e.type === 'guess' && e.player === view.me && !e.correct)) return 'You lose — your guess was wrong';
+  const winnerGuessedRight = view.log.some((e) => e.type === 'guess' && e.player === view.winner && e.correct);
+  return winnerGuessedRight
+    ? `You lose — ${playerName(view, view.winner)} found their five`
+    : `You lose — ${playerName(view, view.winner)} is the last player standing`;
+}
+
+/** One guess made during the game, checked against the guesser's real stand. */
+export interface GuessResult {
+  player: PlayerId;
+  correct: boolean;
+  /** The 5 guessed numbers, ascending (slot order). */
+  guessed: number[];
+  /** The guesser's real stand, ascending; empty if not known to this view. */
+  actual: number[];
+  /** Slot indexes (0..4) where the guess differs from the real number. */
+  wrongSlots: number[];
+}
+
+/**
+ * Every guess in the log, in order, compared slot by slot with the real
+ * stand. Real stands come from view.finalStands, so this is only complete
+ * once the game is over.
+ */
+export function guessResults(view: PlayerView): GuessResult[] {
+  const out: GuessResult[] = [];
+  for (const e of view.log) {
+    if (e.type !== 'guess') continue;
+    const actual = view.finalStands?.[e.player] ? [...view.finalStands[e.player]] : [];
+    const wrongSlots = actual.length ? e.numbers.map((n, i) => (n === actual[i] ? -1 : i)).filter((i) => i >= 0) : [];
+    out.push({ player: e.player, correct: e.correct, guessed: [...e.numbers], actual, wrongSlots });
+  }
+  return out;
+}
+
+/** Headline for one guess on the end screen. */
+export function guessResultText(r: GuessResult, view: PlayerView): string {
+  const mine = r.player === view.me;
+  const who = mine ? 'You' : playerName(view, r.player);
+  if (r.correct) {
+    return mine
+      ? 'Congratulations — you guessed all five numbers correctly!'
+      : `${who} guessed all five numbers correctly.`;
+  }
+  const k = r.wrongSlots.length;
+  const count = k ? `${k} of 5 numbers ${k === 1 ? 'was' : 'were'} wrong` : 'the guess was wrong';
+  return `${who} guessed wrong and ${mine ? 'were' : 'was'} eliminated: ${count}.`;
+}
+
+/** One line per wrong slot, e.g. "Slot 2: guessed 14, actually 19". */
+export function wrongSlotLines(r: GuessResult): string[] {
+  return r.wrongSlots.map((i) => `Slot ${i + 1}: guessed ${r.guessed[i]}, actually ${r.actual[i]}`);
 }
 
 /** The phase instruction shown in the status bar. */
